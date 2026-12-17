@@ -24,7 +24,7 @@ test('完整功能巡检', async ({ page }, info) => {
   await test.step('智能体对话：知识库问答带引用', async () => {
     await open(page, 'chat', '智能体对话')
     await shot(page, info, '01-chat-empty')
-    await page.locator('.composer textarea').fill('出差住酒店一晚最多能报多少？')
+    await page.locator('.composer textarea').fill('出差住宿每晚最多报销多少钱？')
     await page.getByRole('button', { name: '发送' }).click()
     const answer = page.locator('.msg.assistant').last()
     await finished(answer)
@@ -35,7 +35,7 @@ test('完整功能巡检', async ({ page }, info) => {
 
   await test.step('智能体对话：写操作需要人工确认', async () => {
     await page.getByRole('button', { name: '新对话' }).click()
-    await page.locator('.composer textarea').fill('帮我提交一个工单：3 楼会议室的投影仪坏了，优先级中')
+    await page.locator('.composer textarea').fill('帮我创建工单：3 楼会议室的投影仪坏了，优先级中')
     await page.getByRole('button', { name: '发送' }).click()
     const answer = page.locator('.msg.assistant').last()
     const confirm = answer.getByRole('button', { name: '确认执行' })
@@ -58,7 +58,7 @@ test('完整功能巡检', async ({ page }, info) => {
     await page.getByPlaceholder('标题，例如：会议室预订规则').fill(title)
     await page.locator('textarea').first().fill('# 访客管理\n## 登记\n访客需要提前一天在前台系统登记，当天凭身份证领取临时门禁卡。\n## 停车\n访客车辆可以停在 B2 层访客车位，最多 4 小时免费。')
     await page.getByRole('button', { name: '导入', exact: true }).click()
-    await expect(page.getByRole('cell', { name: title })).toBeVisible()
+    await expect(page.getByRole('cell', { name: title, exact: true })).toBeVisible()
     await shot(page, info, '10-kb-docs')
 
     await tab(page, '检索调试')
