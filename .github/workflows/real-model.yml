@@ -64,58 +64,7 @@ jobs:
           KEY: ${{ secrets.OPENAI_API_KEY }}
           BASE: ${{ secrets.OPENAI_BASE_URL || vars.OPENAI_BASE_URL }}
           MODEL: ${{ secrets.OPENAI_MODEL || vars.OPENAI_MODEL }}
-        run: |
-          BASE="${BASE:-https://api.openai.com/v1}"
-          BASE="${BASE%/}"
-          BASE="${BASE%/chat/completions}"
-          MODEL="${MODEL:-gpt-4o-mini}"
-          probe() {
-            curl -sS -o /tmp/probe.json -D /tmp/probe.h -w '%{http_code}' --max-time 60 \
-              -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
-              -d "{\"model\":\"$MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"请只回复 OK\"}],\"max_tokens\":16,\"stream\":false}" \
-              "$1/chat/completions" 2>/dev/null || echo 000
-          }
-          # 响应是不是 OpenAI 格式的 JSON（有 choices）
-          is_chat() { python3 -c "import json,sys;d=json.load(open('/tmp/probe.json'));sys.exit(0 if d.get('choices') else 1)" 2>/dev/null; }
-          shape() {
-            ctype=$(grep -i '^content-type:' /tmp/probe.h | tail -1 | cut -d' ' -f2- | tr -d '\r')
-            head=$(head -c 20 /tmp/probe.json | tr -d '\r\n' | cut -c1-6)
-            case "$head" in
-              "<"*) kind="网页（HTML）" ;;
-              data:*) kind="流式输出（SSE）" ;;
-              "{"*) kind="JSON" ;;
-              "") kind="空响应" ;;
-              *) kind="其他文本" ;;
-            esac
-            echo "HTTP $code，内容类型 ${ctype:-未知}，响应形态：$kind"
-          }
-          tried=""
-          for cand in "$BASE" "$BASE/v1"; do
-            case "$tried" in *"|$cand|"*) continue ;; esac
-            tried="$tried|$cand|"
-            code=$(probe "$cand")
-            if [ "$cand" = "$BASE" ]; then label="原地址"; else label="原地址 + /v1"; fi
-            echo "$label：$(shape)"
-            if [ "$code" = "200" ] && is_chat; then
-              BASE="$cand"; ok=1; break
-            fi
-          done
-          if [ -z "$ok" ]; then
-            {
-              echo "### 模型接口不可用"
-              echo "原地址和加 /v1 都没有返回 OpenAI 格式的回复（$(shape)）。"
-              echo "返回网页一般是 OPENAI_BASE_URL 填成了网站首页，应填 API 地址（通常以 /v1 结尾）；401/403 是密钥不对；404 是模型名或地址不对。"
-            } | tee -a "$GITHUB_STEP_SUMMARY"
-            # JSON 错误只输出 message 字段，避免把整个响应打出来
-            python3 -c "import json;d=json.load(open('/tmp/probe.json'));e=d.get('error',d);print('接口错误：',str(e.get('message',e) if isinstance(e,dict) else e)[:300])" 2>/dev/null || true
-            exit 1
-          fi
-          if [ "$BASE" != "${BASE%/v1}" ] && [ "$label" = "原地址 + /v1" ]; then
-            echo "说明：OPENAI_BASE_URL 少了 /v1，已自动补上" | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
-          python3 -c "import json;d=json.load(open('/tmp/probe.json'));print('模型回复：',(d['choices'][0]['message'].get('content') or '')[:80])"
-          echo "LLM_BASE_URL=$BASE" >> "$GITHUB_ENV"
-          echo "LLM_MODEL=$MODEL" >> "$GITHUB_ENV"
+        run: bash scripts/ci/probe-model.sh
 
       - name: 评测（v1 与 v2 提示词对比）
         if: env.HAS_KEY == 'true'
@@ -183,7 +132,7 @@ jobs:
           print("## LangChain / LlamaIndex（真实模型）\n")
           print("| 框架 | 问题 | 工具 / 检索器 | 引用 | 回答 |\n|---|---|---|---|---|")
           bad = 0
-          for q in ["出差去上海住酒店一晚最多能报多少？", "帮我查一下工单 T-1003 的进度", "公司的股票期权怎么行权？"]:
+          for q in ["出差去上海，住宿每晚最多报销多少？", "帮我查一下工单 T-1003 的进度", "公司的股票期权怎么行权？"]:
               r = post("/api/frameworks/agent", {"question": q})
               tools = "、".join(s["tool"] for s in r["steps"]) or "无"
               print(f"| LangChain | {q} | {tools} | {len(r['citations'])} | {one_line(r['answer'])} |")

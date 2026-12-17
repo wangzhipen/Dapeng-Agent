@@ -1,0 +1,19 @@
+# 整体验收专用：把真实模型的设置从运行环境（CI 的 secrets）直接传进容器，
+# 不写进 .env 或任何文件。只在 .github/workflows/acceptance.yml 里和 docker-compose.yml 一起使用。
+services:
+  app:
+    environment:
+      LLM_MODE: openai
+      LLM_BASE_URL: ${LLM_BASE_URL:?}
+      LLM_MODEL: ${LLM_MODEL:?}
+      LLM_API_KEY: ${LLM_API_KEY:?}
+      EMBED_MODEL: ${EMBED_MODEL:-local-hash}
+      EMBED_DIM: ${EMBED_DIM:-512}
+  agent-py:
+    environment:
+      LLM_MODE: openai
+      LLM_BASE_URL: ${LLM_BASE_URL:?}
+      LLM_MODEL: ${LLM_MODEL:?}
+      LLM_API_KEY: ${LLM_API_KEY:?}
+      EMBED_MODEL: ${EMBED_MODEL:-local-hash}
+      EMBED_DIM: ${EMBED_DIM:-512}
