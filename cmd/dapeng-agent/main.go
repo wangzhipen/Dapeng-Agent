@@ -216,6 +216,10 @@ func runEval(ctx context.Context, args []string) error {
 			fmt.Printf("[%s] %s %-28s score=%.2f %v\n", s.PromptVersion, mark, r.ID, r.Score, r.Checks)
 			if r.Error != "" {
 				fmt.Printf("      错误：%s\n", r.Error)
+			} else if !r.Pass {
+				// 没通过的用例把调用的工具和回答开头打出来，方便直接在日志里排查原因
+				fmt.Printf("      工具：%v\n", r.Tools)
+				fmt.Printf("      回答：%s\n", oneLine(r.Answer, 300))
 			}
 		}
 	}
@@ -452,4 +456,14 @@ func randomPassword() string {
 		}
 	}
 	return string(out)
+}
+
+// oneLine 把回答压成一行并截断到 n 个字，用于命令行输出。
+func oneLine(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	r := []rune(s)
+	if len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
 }

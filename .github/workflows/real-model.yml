@@ -85,7 +85,7 @@ jobs:
             echo "<details><summary>逐条结果</summary>"
             echo
             echo '```'
-            grep -E '^\[|错误：' real-eval.log
+            grep -E '^\[|错误：|工具：|回答：' real-eval.log
             echo '```'
             echo "</details>"
           } >> "$GITHUB_STEP_SUMMARY"
