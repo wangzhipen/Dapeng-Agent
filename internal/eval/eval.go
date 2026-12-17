@@ -86,7 +86,7 @@ type Summary struct {
 
 var (
 	reCite   = regexp.MustCompile(`\[(\d{1,2})\]`)
-	refusals = []string{"没有找到", "不确定", "不知道", "无法回答", "没有相关", "暂无相关"}
+	refusals = []string{"没有找到", "没有检索到", "没有查到", "未找到", "未检索到", "找不到", "不确定", "不知道", "无法回答", "没有相关", "暂无相关"}
 )
 
 // Run 用指定提示词版本跑完整个评测集。version 为空表示生效版本。
@@ -188,12 +188,7 @@ func Score(exp Expect, answer string, toolsUsed []string, cites []rag.Hit) map[s
 			}
 		}
 	}
-	refused := false
-	for _, r := range refusals {
-		if strings.Contains(answer, r) {
-			refused = true
-		}
-	}
+	refused := Refused(answer)
 	if exp.Refuse {
 		checks["refusal"] = b2f(refused)
 	} else if len(exp.Keywords) > 0 || len(exp.Sources) > 0 {
@@ -277,4 +272,22 @@ func Compare(sums []Summary) string {
 	row("平均延迟", func(s Summary) string { return fmt.Sprintf("%.0f ms", s.AvgLatencyMS) })
 	row("平均 token", func(s Summary) string { return fmt.Sprintf("%.0f", s.AvgTokens) })
 	return b.String()
+}
+
+// Refused 判断回答是不是拒答。只看开头第一句话：真正的拒答会先说“没有找到相关资料”，
+// 而正常回答在后面补一句“手册里没有找到更多资料”不算拒答。
+func Refused(answer string) bool {
+	head := strings.TrimLeft(answer, " \t\r\n#*>-")
+	if i := strings.IndexAny(head, "。！？!?\n"); i >= 0 {
+		head = head[:i]
+	}
+	if r := []rune(head); len(r) > 120 {
+		head = string(r[:120])
+	}
+	for _, r := range refusals {
+		if strings.Contains(head, r) {
+			return true
+		}
+	}
+	return false
 }

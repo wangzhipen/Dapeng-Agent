@@ -169,12 +169,12 @@ test('完整功能巡检', async ({ page }, info) => {
 
   await test.step('评测调优：提示词版本对比、检索方式、切分策略、实验记录', async () => {
     await open(page, 'eval', '评测与调优')
-    if (REAL) {
-      // 真实模型下只评测生效版本 v2，版本对比在接口验收里已经做过，避免重复花费
-      for (const box of await page.locator('label.check').filter({ has: page.locator('input[type=checkbox]') }).all()) {
-        const name = (await box.innerText()).trim()
-        if (/^v\d+$|^e2e/.test(name) && name !== 'v2') await box.locator('input').uncheck()
-      }
+    // 一次最多对比 4 个版本。真实模型下只评测生效版本 v4（版本对比在接口验收里已经做过，避免重复花费），
+    // 模拟模型下对比 v2、v4 和刚才新增的版本。
+    const keep = (name: string) => (REAL ? name === 'v4' : name === 'v2' || name === 'v4' || name.startsWith('e2e'))
+    for (const box of await page.locator('label.check').filter({ has: page.locator('input[type=checkbox]') }).all()) {
+      const name = (await box.innerText()).trim()
+      if (/^v\d+$|^e2e/.test(name) && !keep(name)) await box.locator('input').uncheck()
     }
     await page.getByRole('button', { name: '开始评测' }).click()
     await expect(page.getByRole('heading', { name: '逐条结果' })).toBeVisible({ timeout: REAL ? 15 * 60_000 : 120_000 })

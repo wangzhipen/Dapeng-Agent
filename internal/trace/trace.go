@@ -156,7 +156,9 @@ type ToolStat struct {
 // Metrics 是汇总指标。
 type Metrics struct {
 	Runs         int            `json:"runs"`
-	SuccessRate  float64        `json:"successRate"`
+	SuccessRate  float64        `json:"successRate"` // 已结束的运行里成功的比例；等待确认、进行中的不计入
+	Finished     int            `json:"finished"`
+	Pending      int            `json:"pending"` // 进行中或等用户确认
 	AvgLatencyMS float64        `json:"avgLatencyMs"`
 	P95LatencyMS int64          `json:"p95LatencyMs"`
 	AvgTokens    float64        `json:"avgTokens"`
@@ -183,8 +185,13 @@ func (s *Store) Summary(since time.Time) Metrics {
 		}
 		m.Runs++
 		m.ByAgent[r.Agent]++
-		if r.Status == "done" {
-			ok++
+		if !finished(r.Status) {
+			m.Pending++
+		} else {
+			m.Finished++
+			if r.Status == "done" {
+				ok++
+			}
 		}
 		if r.Citations > 0 {
 			cited++
@@ -214,7 +221,9 @@ func (s *Store) Summary(since time.Time) Metrics {
 		}
 	}
 	if m.Runs > 0 {
-		m.SuccessRate = float64(ok) / float64(m.Runs)
+		if m.Finished > 0 {
+			m.SuccessRate = float64(ok) / float64(m.Finished)
+		}
 		m.WithCitation = float64(cited) / float64(m.Runs)
 		m.AvgTokens = float64(m.TotalTokens) / float64(m.Runs)
 		var sum int64

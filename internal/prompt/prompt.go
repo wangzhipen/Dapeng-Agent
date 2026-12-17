@@ -100,12 +100,34 @@ func Load(dir string, col *store.Collection) (*Store, error) {
 	var o overrides
 	switch err := col.Get(ctx, "overrides", &o); {
 	case err == nil:
+		renamed := map[string]map[string]string{}
 		for id, vs := range o.Versions {
-			if t := s.items[id]; t != nil {
-				t.Versions = append(t.Versions, vs...)
+			t := s.items[id]
+			if t == nil {
+				continue
+			}
+			for _, v := range vs {
+				// 新版本自带的内置版本可能和用户之前自己建的同名：保留用户的，改名为 xxx-custom
+				if t.find(v.Version) != nil {
+					old := v.Version
+					for i := 1; t.find(v.Version) != nil; i++ {
+						v.Version = fmt.Sprintf("%s-custom", old)
+						if i > 1 {
+							v.Version = fmt.Sprintf("%s-custom%d", old, i)
+						}
+					}
+					if renamed[id] == nil {
+						renamed[id] = map[string]string{}
+					}
+					renamed[id][old] = v.Version
+				}
+				t.Versions = append(t.Versions, v)
 			}
 		}
 		for id, v := range o.Active {
+			if n, ok := renamed[id][v]; ok {
+				v = n
+			}
 			if t := s.items[id]; t != nil && t.find(v) != nil {
 				t.Active = v
 			}

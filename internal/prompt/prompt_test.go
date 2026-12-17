@@ -1,9 +1,11 @@
 package prompt
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wangzhipen/Dapeng-Agent/internal/store"
 )
@@ -25,18 +27,18 @@ func TestRenderAndVersions(t *testing.T) {
 	if sys == "" || !strings.Contains(user, "SO-1") || strings.Contains(user, "{{") {
 		t.Fatalf("渲染结果不对：%q", user)
 	}
-	if _, err := s.Get("assistant", "v9"); !errors.Is(err, ErrNotFound) {
+	if _, err := s.Get("assistant", "v99"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("不存在的版本应返回 ErrNotFound：%v", err)
 	}
-	if err := s.AddVersion("assistant", Version{Version: "v4", System: "你是{{agent_name}}。", Note: "测试"}); err != nil {
+	if err := s.AddVersion("assistant", Version{Version: "v9", System: "你是{{agent_name}}。", Note: "测试"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetActive("assistant", "v4"); err != nil {
+	if err := s.SetActive("assistant", "v9"); err != nil {
 		t.Fatal(err)
 	}
 	v, _ := s.Get("assistant", "")
-	if v.Version != "v4" {
-		t.Fatalf("生效版本应切到 v4：%s", v.Version)
+	if v.Version != "v9" {
+		t.Fatalf("生效版本应切到 v9：%s", v.Version)
 	}
 	// 覆盖写入后重新加载仍然生效
 	fs2, _ := store.NewFileStore(dir)
@@ -44,8 +46,8 @@ func TestRenderAndVersions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v, _ := s2.Get("assistant", ""); v.Version != "v4" {
-		t.Fatalf("重新加载后生效版本应是 v4：%s", v.Version)
+	if v, _ := s2.Get("assistant", ""); v.Version != "v9" {
+		t.Fatalf("重新加载后生效版本应是 v9：%s", v.Version)
 	}
 }
 
@@ -60,5 +62,34 @@ func TestDiffLines(t *testing.T) {
 	}
 	if len(DiffLines("", "")) != 0 {
 		t.Fatal("两个空文本应没有差异行")
+	}
+}
+
+// 升级后仓库里新增的内置版本和用户以前自己建的版本同名时，用户的版本改名保留，生效版本跟着走。
+func TestLoadRenamesClashingCustomVersion(t *testing.T) {
+	dir := t.TempDir()
+	fs, err := store.NewFileStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	col := store.Of(fs, "prompt", "default")
+	o := overrides{
+		Active:   map[string]string{"assistant": "v2"},
+		Versions: map[string][]Version{"assistant": {{Version: "v2", System: "用户自己写的", Note: "旧"}}},
+	}
+	o.Versions["assistant"][0].CreatedAt = time.Now().UTC()
+	if err := col.Put(context.Background(), "overrides", o); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Load("../../prompts", col)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := s.Get("assistant", "")
+	if err != nil || v.Version != "v2-custom" || v.System != "用户自己写的" {
+		t.Fatalf("同名的自定义版本应改名保留并保持生效：%+v %v", v, err)
+	}
+	if b, _ := s.Get("assistant", "v2"); b.System == "用户自己写的" {
+		t.Fatal("内置 v2 被覆盖了")
 	}
 }

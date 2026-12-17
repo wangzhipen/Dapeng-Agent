@@ -31,7 +31,7 @@ export default function ObservePage() {
       {m && (
         <div className="stats">
           <div className="stat"><small>近 7 天对话</small><b>{m.runs}</b></div>
-          <div className="stat"><small>成功率</small><b>{pct(m.successRate)}</b></div>
+          <div className="stat"><small>成功率</small><b>{m.finished ? pct(m.successRate) : '-'}</b>{!!m.pending && <small className="muted">另有 {m.pending} 次进行中或等确认</small>}</div>
           <div className="stat"><small>平均 / P95 延迟</small><b>{Math.round(m.avgLatencyMs)} / {m.p95LatencyMs} ms</b></div>
           <div className="stat"><small>平均 token</small><b>{Math.round(m.avgTokens)}</b></div>
           <div className="stat"><small>带引用的回答</small><b>{pct(m.withCitationRate)}</b></div>

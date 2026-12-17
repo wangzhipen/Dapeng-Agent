@@ -622,6 +622,8 @@ export interface TraceRecord {
 export interface Metrics {
   runs: number
   successRate: number
+  finished?: number
+  pending?: number
   avgLatencyMs: number
   p95LatencyMs: number
   avgTokens: number

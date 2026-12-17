@@ -117,3 +117,70 @@
     tool: calculator
     keywords: ["1800"]
 
+# ---- 以下用例覆盖更多模块：人事、账号安全、发布回滚、售后、运维告警和监控、工单列表、报修、订单金额计算
+- id: kb-sick-leave
+  agent: helpdesk
+  question: 请病假需要提供什么证明，由谁审批？
+  expect:
+    sources: [hr/leave-policy.md]
+    keywords: ["病假证明", "孙丽"]
+    citation: true
+
+- id: kb-password-rule
+  agent: helpdesk
+  question: 域账号密码有什么要求，多久要改一次？
+  expect:
+    sources: [it/account-security.md]
+    keywords: ["12", "90"]
+    citation: true
+
+- id: kb-rollback
+  agent: ops
+  question: 发布后什么情况下要立即回滚？
+  expect:
+    sources: [ops/release-process.md]
+    keywords: ["1%"]
+    citation: true
+
+- id: kb-bulk-return
+  agent: sales
+  question: 门店批量订单退货需要谁审批？
+  expect:
+    sources: [product/order-faq.md]
+    keywords: ["销售经理"]
+    citation: true
+
+- id: tool-panel-alerts
+  agent: ops
+  question: 现在有哪些告警？
+  expect:
+    tool: panel_alerts
+    keywords: ["db-01"]
+
+- id: tool-host-monitor
+  agent: ops
+  question: db-01 现在的监控数据怎么样？
+  expect:
+    tool: panel_host_monitor
+    keywords: ["db-01"]
+
+- id: tool-ticket-list
+  agent: helpdesk
+  question: 现在有哪些未处理的工单？
+  expect:
+    tool: biz_ticket_list
+    keywords: ["T-1003"]
+
+- id: tool-ticket-repair
+  agent: helpdesk
+  question: 三楼会议室的投影仪坏了，帮我报修
+  expect:
+    tool: biz_ticket_create
+
+- id: tool-order-calc
+  agent: sales
+  question: 帮我算一下这单的金额：12800*0.85+320
+  expect:
+    tool: calculator
+    keywords: ["11200"]
+
