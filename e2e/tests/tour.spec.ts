@@ -194,7 +194,9 @@ test('完整功能巡检', async ({ page }, info) => {
     for (const [name, file] of tabs) {
       await tab(page, name)
       await page.waitForTimeout(300)
-      await shot(page, info, `70-admin-${file}`)
+      // 截图会公开在 CI 日志里：用真实模型时把模型页的接口地址、模型名和密钥尾号都遮住
+      const mask = file === 'model' && process.env.E2E_REAL_MODEL ? [page.locator('main input'), page.locator('main code')] : []
+      await shot(page, info, `70-admin-${file}`, mask)
     }
     await open(page, 'account', '账号设置')
     await shot(page, info, '80-account')

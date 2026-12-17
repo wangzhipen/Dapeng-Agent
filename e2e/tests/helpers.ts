@@ -1,4 +1,4 @@
-import { expect, type Page, type TestInfo } from '@playwright/test'
+import { expect, type Locator, type Page, type TestInfo } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -40,9 +40,9 @@ export async function tab(page: Page, name: string) {
 }
 
 // 截整页图，文件名带项目名（desktop / mobile），方便验收报告引用。
-export async function shot(page: Page, info: TestInfo, name: string) {
+export async function shot(page: Page, info: TestInfo, name: string, mask: Locator[] = []) {
   const dir = path.join(SHOTS, info.project.name)
   fs.mkdirSync(dir, { recursive: true })
   await page.waitForLoadState('networkidle').catch(() => {})
-  await page.screenshot({ path: path.join(dir, `${name}.jpg`), fullPage: true, type: 'jpeg', quality: 70 })
+  await page.screenshot({ path: path.join(dir, `${name}.jpg`), fullPage: true, type: 'jpeg', quality: 70, mask })
 }
