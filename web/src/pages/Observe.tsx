@@ -90,7 +90,7 @@ export default function ObservePage() {
         <div className="stats">
           <div className="stat"><small>{windowName}运行</small><b>{m.runs}</b></div>
           <div className="stat"><small>成功率</small><b>{m.finished ? pct(m.successRate) : '-'}</b>{(!!m.pending || !!m.declined) && <small className="muted">{[m.pending ? `${m.pending} 次进行中或等确认` : '', m.declined ? `${m.declined} 次被用户拒绝或停止` : ''].filter(Boolean).join('，')}，不计入</small>}</div>
-          <div className="stat"><small>平均 / P95 延迟</small><b>{Math.round(m.avgLatencyMs)} / {m.p95LatencyMs} ms</b></div>
+          <div className="stat"><small>平均 / P95 延迟</small><b>{fmtMs(Math.round(m.avgLatencyMs))} / {fmtMs(m.p95LatencyMs)}</b></div>
           <div className="stat"><small>平均 token</small><b>{Math.round(m.avgTokens)}</b></div>
           <div className="stat"><small>带引用的回答</small><b>{pct(m.withCitationRate)}</b></div>
           <div className="stat"><small>用户好评率</small><b>{m.feedbackCount ? pct(m.positiveRate) : '-'}</b><small className="muted">{m.feedbackCount} 条反馈</small></div>
@@ -143,7 +143,7 @@ export default function ObservePage() {
                       <td>{t.agent}</td>
                       <td className="clip"><div title={t.error || t.question}>{t.question}</div></td>
                       <td><span className={`status ${t.status}`}>{statusName[t.status] ?? t.status}</span></td>
-                      <td>{fmtMs(t.durationMs)}</td>
+                      <td className="nowrap">{fmtMs(t.durationMs)}</td>
                       <td>{t.feedback === 1 ? '👍' : t.feedback === -1 ? '👎' : ''}</td>
                     </tr>
                   ))}
@@ -181,7 +181,7 @@ export default function ObservePage() {
               {sel.steps.map((s, i) => (
                 <details key={i} className="step">
                   <summary>
-                    <span className="chip">{s.type}</span> {s.name} <small className="muted">· {s.durationMs} ms{s.tokens ? ` · ${s.tokens} tokens` : ''}</small>
+                    <span className="chip">{s.type}</span> {s.name} <small className="muted">· {fmtMs(s.durationMs)}{s.tokens ? ` · ${s.tokens} tokens` : ''}</small>
                     {s.error && <span className="error"> · 失败</span>}
                   </summary>
                   {s.input && (<><h5>输入</h5><pre>{s.input}</pre></>)}
@@ -200,5 +200,5 @@ export default function ObservePage() {
 }
 
 function fmtMs(ms: number) {
-  return ms >= 10_000 ? `${(ms / 1000).toFixed(1)} s` : `${ms} ms`
+  return ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${ms} ms`
 }
