@@ -188,7 +188,8 @@ jobs:
 
   e2e:
     # 用真实浏览器走一遍所有页面（桌面 + 手机），截图作为构建产物上传
-    runs-on: ubuntu-latest
+    # 固定 24.04：Playwright 自带的浏览器依赖按发行版版本适配
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: pgvector/pgvector:pg16
