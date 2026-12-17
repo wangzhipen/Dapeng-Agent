@@ -185,25 +185,6 @@ func (s *Server) kbDelete(w http.ResponseWriter, r *http.Request, c *call) {
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
-func (s *Server) kbSearch(w http.ResponseWriter, r *http.Request, c *call) {
-	var req struct {
-		Query string `json:"query"`
-		TopK  int    `json:"topK"`
-		Mode  string `json:"mode"`
-	}
-	if err := decode(r, &req); err != nil {
-		writeErr(w, 400, err)
-		return
-	}
-	start := time.Now()
-	hits, err := c.RT.KB.Search(r.Context(), req.Query, rag.SearchOptions{TopK: req.TopK, Mode: req.Mode})
-	if err != nil {
-		writeErr(w, 400, err)
-		return
-	}
-	writeJSON(w, 200, map[string]any{"hits": hits, "durationMs": time.Since(start).Milliseconds()})
-}
-
 func (s *Server) promptAdd(w http.ResponseWriter, r *http.Request, c *call) {
 	var v prompt.Version
 	if err := decode(r, &v); err != nil {
@@ -343,64 +324,6 @@ func (s *Server) evalCases(w http.ResponseWriter, r *http.Request, c *call) {
 		return
 	}
 	writeJSON(w, 200, cases)
-}
-
-func (s *Server) evalRun(w http.ResponseWriter, r *http.Request, c *call) {
-	var req struct {
-		Set      string   `json:"set"`
-		Versions []string `json:"versions"`
-	}
-	if err := decode(r, &req); err != nil {
-		writeErr(w, 400, err)
-		return
-	}
-	cases, err := s.loadCases(req.Set)
-	if err != nil {
-		writeErr(w, 400, err)
-		return
-	}
-	if len(req.Versions) == 0 {
-		req.Versions = []string{""}
-	}
-	if len(req.Versions) > 4 {
-		writeErr(w, 400, errors.New("一次最多对比 4 个版本"))
-		return
-	}
-	if !s.evalMu.TryLock() {
-		writeErr(w, 409, errors.New("已有评测在运行，请稍后"))
-		return
-	}
-	defer s.evalMu.Unlock()
-	var sums []eval.Summary
-	for _, v := range req.Versions {
-		sums = append(sums, eval.Run(r.Context(), c.RT.Agent, cases, v))
-	}
-	writeJSON(w, 200, map[string]any{"summaries": sums, "markdown": eval.Compare(sums)})
-}
-
-func (s *Server) evalRetrieval(w http.ResponseWriter, r *http.Request, c *call) {
-	var req struct {
-		Set string `json:"set"`
-		K   int    `json:"k"`
-	}
-	if err := decode(r, &req); err != nil {
-		writeErr(w, 400, err)
-		return
-	}
-	cases, err := s.loadCases(req.Set)
-	if err != nil {
-		writeErr(w, 400, err)
-		return
-	}
-	if req.K <= 0 {
-		req.K = 3
-	}
-	res, err := eval.Retrieval(r.Context(), c.RT.KB, cases, req.K)
-	if err != nil {
-		writeErr(w, 500, err)
-		return
-	}
-	writeJSON(w, 200, res)
 }
 
 func (s *Server) traces(w http.ResponseWriter, r *http.Request, c *call) {

@@ -122,10 +122,13 @@ export interface ModelSettings {
   embedModel: string
   embedBaseUrl: string
   embedDim: number
+  rerankModel?: string
+  rerankBaseUrl?: string
   updatedAt?: string
   updatedBy?: string
   apiKeyHint: string
   embedApiKeyHint: string
+  rerankApiKeyHint: string
   source: 'ui' | 'env'
   running: string
   runningEmbedder: string
@@ -140,6 +143,8 @@ export interface ModelCheck {
   embedOk: boolean
   embedDim?: number
   embedError?: string
+  rerankOk: boolean
+  rerankError?: string
 }
 export interface ConnectorStatus {
   name: string
@@ -253,6 +258,99 @@ export interface Hit {
   score: number
   vector: number
   keyword: number
+  rerank?: number
+}
+export interface ChunkOptions {
+  strategy: string
+  maxRunes: number
+  overlap: number
+}
+export const chunkLabel = (c?: ChunkOptions) => (c ? `${c.strategy}/${c.maxRunes}/${c.overlap}` : '-')
+export interface KBConfig {
+  chunk: ChunkOptions
+  mode: string
+  topK: number
+  rerank: string
+  candidates: number
+  minScore: number
+  updatedAt?: string
+  updatedBy?: string
+}
+export interface KBConfigView extends KBConfig {
+  strategies: string[]
+  rerankModes: string[]
+  apiRerank?: string
+  chatModel: string
+  embedder: string
+  store: string
+  docsWithoutSource: number
+}
+export interface ReindexResult {
+  chunk: ChunkOptions
+  rebuilt: string[]
+  missing: string[]
+  chunks: number
+}
+export interface SearchStage {
+  name: string
+  ms: number
+  count: number
+}
+export interface TraceEntry {
+  chunkId: string
+  docId: string
+  title: string
+  source: string
+  heading?: string
+  text: string
+  vectorRank: number
+  vector: number
+  keywordRank: number
+  bm25: number
+  rrf: number
+  fusionRank: number
+  coverage: number
+  score: number
+  rerankRank: number
+  rerank?: number
+  finalRank: number
+  dropped?: string
+  matched: string[]
+}
+export interface SearchTrace {
+  query: string
+  tokens: string[]
+  mode: string
+  topK: number
+  recall: number
+  minScore: number
+  rerank: string
+  reranker?: string
+  rerankError?: string
+  embedder: string
+  store: string
+  stages: SearchStage[]
+  candidates: TraceEntry[]
+}
+export interface ChunkPiece {
+  heading?: string
+  text: string
+  runes: number
+}
+export interface ChunkPreview {
+  chunk: ChunkOptions
+  pieces: ChunkPiece[]
+  count: number
+  avgRunes: number
+  maxRunes: number
+  minRunes: number
+  sourceRunes: number
+}
+export interface DocChunk {
+  id: string
+  index: number
+  heading: string
+  text: string
 }
 export interface AgentEvent {
   type: 'start' | 'delta' | 'tool_call' | 'tool_result' | 'confirm' | 'citations' | 'done' | 'error'
@@ -355,11 +453,71 @@ export interface EvalSummary {
   avgTokens: number
   results: CaseResult[]
 }
+export interface CaseRecall {
+  id: string
+  question: string
+  expected: string[]
+  rank: number
+  evidence: number
+  got: string[]
+}
 export interface RetrievalResult {
+  label: string
   mode: string
-  recallAtK: number
-  mrr: number
+  rerank: string
   k: number
+  cases: number
+  recallAtK: number
+  hitAt1: number
+  mrr: number
+  evidenceRecall: number
+  evidenceCases: number
+  avgLatencyMs: number
+  error?: string
+  perCase: CaseRecall[]
+}
+export interface ChunkingResult extends RetrievalResult {
+  chunk: ChunkOptions
+  chunks: number
+  avgRunes: number
+  buildMs: number
+}
+export interface EvalSet {
+  name: string
+  cases: number
+  retrievalCases: number
+}
+export type ExperimentKind = 'prompt' | 'retrieval' | 'chunking'
+export interface Experiment {
+  id: string
+  kind: ExperimentKind
+  createdAt: string
+  actor: string
+  set: string
+  model: string
+  embedder?: string
+  prompt?: string
+  note?: string
+  labels: string[]
+  best?: string
+  bestValue: number
+  metric?: string
+  prompts?: EvalSummary[]
+  retrieval?: RetrievalResult[]
+  chunking?: ChunkingResult[]
+  markdown?: string
+}
+export interface DiffLine {
+  op: ' ' | '+' | '-'
+  text: string
+}
+export interface VersionDiff {
+  from: string
+  to: string
+  system: DiffLine[]
+  user: DiffLine[]
+  added: number
+  removed: number
 }
 export interface TraceStep {
   type: string

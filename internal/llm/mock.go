@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
 	"strings"
@@ -171,6 +172,8 @@ func (m *Mock) Chat(ctx context.Context, req Request, onDelta func(string)) (Res
 	}
 
 	switch {
+	case req.JSON && strings.Contains(systemText(req.Messages), "相关性评审员"):
+		resp.Content = mockRerank(q)
 	case req.JSON:
 		resp.Content = mockJSON(q)
 	case last.Role == "user" && len(req.Tools) > 0:
@@ -362,6 +365,33 @@ func describeToolResult(name, content string) string {
 	}
 	pretty, _ := json.MarshalIndent(v, "", "  ")
 	return fmt.Sprintf("已通过 %s 查询到以下结果：\n```json\n%s\n```", name, truncate(string(pretty), 1200))
+}
+
+// mockRerank 模拟大模型重排：按问题里的二字词在每段候选中出现的比例打 0~10 分。
+func mockRerank(prompt string) string {
+	question, _, _ := strings.Cut(strings.TrimPrefix(prompt, "问题："), "\n")
+	grams := map[string]bool{}
+	r := []rune(question)
+	for i := 0; i+1 < len(r); i++ {
+		grams[string(r[i:i+2])] = true
+	}
+	parts := regexp.MustCompile(`(?m)^\[(\d+)\]\n`).Split(prompt, -1)
+	scores := []float64{}
+	for _, p := range parts[1:] {
+		hit := 0
+		for g := range grams {
+			if strings.Contains(p, g) {
+				hit++
+			}
+		}
+		s := 0.0
+		if len(grams) > 0 {
+			s = math.Round(float64(hit)/float64(len(grams))*100) / 10
+		}
+		scores = append(scores, s)
+	}
+	b, _ := json.Marshal(map[string]any{"scores": scores})
+	return string(b)
 }
 
 func mockJSON(q string) string {

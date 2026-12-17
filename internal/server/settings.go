@@ -18,6 +18,7 @@ type modelView struct {
 	settings.Model
 	APIKeyHint      string            `json:"apiKeyHint"`
 	EmbedAPIKeyHint string            `json:"embedApiKeyHint"`
+	RerankKeyHint   string            `json:"rerankApiKeyHint"`
 	Source          string            `json:"source"` // ui | env
 	Running         string            `json:"running"`
 	RunningEmbedder string            `json:"runningEmbedder"`
@@ -32,6 +33,7 @@ func (s *Server) modelView() modelView {
 		Model:           m,
 		APIKeyHint:      secret.Hint(m.APIKey),
 		EmbedAPIKeyHint: secret.Hint(m.EmbedAPIKey),
+		RerankKeyHint:   secret.Hint(m.RerankAPIKey),
 		Source:          a.ModelSource(),
 		Running:         a.Model.Name(),
 		RunningEmbedder: fmt.Sprintf("%s（%d 维）", a.Embedder.Name(), a.Embedder.Dimension()),

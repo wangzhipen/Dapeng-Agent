@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/wangzhipen/Dapeng-Agent/internal/llm"
+	"github.com/wangzhipen/Dapeng-Agent/internal/rag"
 	"github.com/wangzhipen/Dapeng-Agent/internal/settings"
 	"github.com/wangzhipen/Dapeng-Agent/internal/tools"
 )
@@ -37,7 +38,37 @@ func (c Config) EnvModel() settings.Model {
 	if m.EmbedModel == "local-hash" {
 		m.EmbedDim = 512
 	}
+	if c.RerankModel != "" {
+		m.RerankModel, m.RerankBaseURL, m.RerankAPIKey = c.RerankModel, strings.TrimRight(c.RerankBase, "/"), c.RerankKey
+	}
 	return m
+}
+
+// Reranker 按重排方式返回实现：llm 用当前对话模型，api 用模型配置里的重排服务。
+// 每次检索时读取当前配置，在界面里改了模型立即生效。
+func (a *App) Reranker(mode string) (rag.Reranker, error) {
+	switch mode {
+	case rag.RerankLLM:
+		return rag.LLMReranker{Model: a.Model}, nil
+	case rag.RerankAPI:
+		return BuildReranker(a.ActiveModel())
+	}
+	return nil, fmt.Errorf("未知的重排方式 %q", mode)
+}
+
+// BuildReranker 按模型配置创建 /rerank 接口的重排器。
+func BuildReranker(m settings.Model) (rag.Reranker, error) {
+	if m.RerankModel == "" {
+		return nil, errors.New("还没有配置重排模型：在“管理 → 模型”里填写重排模型，或设置 RERANK_MODEL")
+	}
+	base, key := m.RerankBaseURL, m.RerankAPIKey
+	if base == "" {
+		base = m.BaseURL
+	}
+	if key == "" && m.RerankBaseURL == "" {
+		key = m.APIKey
+	}
+	return rag.APIReranker{BaseURL: base, APIKey: key, Model: m.RerankModel}, nil
 }
 
 // ActiveModel 返回当前生效的模型配置：界面里保存过就用保存的，否则用环境变量。
@@ -118,6 +149,9 @@ type ModelCheck struct {
 	EmbedOK    bool   `json:"embedOk"`
 	EmbedDim   int    `json:"embedDim,omitempty"`
 	EmbedError string `json:"embedError,omitempty"`
+	// 只有配置了重排模型时才测试
+	RerankOK    bool   `json:"rerankOk"`
+	RerankError string `json:"rerankError,omitempty"`
 }
 
 // TestModel 用给定配置发一次最小的对话请求和向量请求，确认地址、密钥和模型名都可用。
@@ -156,6 +190,21 @@ func TestModel(ctx context.Context, m settings.Model) ModelCheck {
 			out.EmbedError = fmt.Sprintf("返回的向量维度是 %d，和填写的 %d 不一致", out.EmbedDim, emb.Dimension())
 		} else {
 			out.EmbedOK = true
+		}
+	}
+	if m.RerankModel != "" {
+		rr, err := BuildReranker(m)
+		if err == nil {
+			var scores []float64
+			scores, err = rr.Rerank(ctx, "年假有几天", []rag.Candidate{{Text: "工作满 1 年不满 10 年的，年假 5 天。"}, {Text: "VPN 连续输错密码会被锁定。"}})
+			if err == nil && len(scores) == 2 && scores[0] <= scores[1] {
+				err = fmt.Errorf("重排结果不合理：相关片段 %.2f，不相关片段 %.2f", scores[0], scores[1])
+			}
+		}
+		if err != nil {
+			out.RerankError = err.Error()
+		} else {
+			out.RerankOK = true
 		}
 	}
 	return out

@@ -50,6 +50,9 @@ interface ModelForm {
   embedBaseUrl: string
   embedApiKey: string
   embedDim: number
+  rerankModel: string
+  rerankBaseUrl: string
+  rerankApiKey: string
 }
 
 function toForm(m: ModelSettings): ModelForm {
@@ -62,6 +65,9 @@ function toForm(m: ModelSettings): ModelForm {
     embedBaseUrl: m.embedBaseUrl ?? '',
     embedApiKey: '',
     embedDim: m.embedDim || 512,
+    rerankModel: m.rerankModel ?? '',
+    rerankBaseUrl: m.rerankBaseUrl ?? '',
+    rerankApiKey: '',
   }
 }
 
@@ -74,8 +80,11 @@ function payload(f: ModelForm) {
     embedModel: f.embedModel,
     embedBaseUrl: f.embedBaseUrl,
     embedDim: Number(f.embedDim) || 0,
+    rerankModel: f.rerankModel.trim(),
+    rerankBaseUrl: f.rerankModel.trim() ? f.rerankBaseUrl : '',
     ...(f.apiKey ? { apiKey: f.apiKey } : {}),
     ...(f.embedApiKey ? { embedApiKey: f.embedApiKey } : {}),
+    ...(f.rerankApiKey && f.rerankModel.trim() ? { rerankApiKey: f.rerankApiKey } : {}),
   }
 }
 
@@ -109,6 +118,9 @@ export function ModelSettingsPanel() {
       embedDim: preset?.dim ?? 512,
       embedBaseUrl: '',
       embedApiKey: '',
+      rerankModel: '',
+      rerankBaseUrl: '',
+      rerankApiKey: '',
     })
     setCheck(null)
   }
@@ -228,6 +240,36 @@ export function ModelSettingsPanel() {
                 </label>
               </>
             )}
+
+            <h4>重排模型（可选）</h4>
+            <label className="field">
+              重排模型
+              <input list="rerank-models" value={f.rerankModel} placeholder="不填表示不用；例如 BAAI/bge-reranker-v2-m3" onChange={(e) => set({ rerankModel: e.target.value })} />
+              <datalist id="rerank-models">
+                <option value="BAAI/bge-reranker-v2-m3" />
+                <option value="gte-rerank" />
+                <option value="jina-reranker-v2-base-multilingual" />
+              </datalist>
+              <small className="muted">走 OpenAI 兼容的 /rerank 接口。配置后可在 知识库 → 检索配置 里把重排改成“重排模型”。</small>
+            </label>
+            {f.rerankModel.trim() && (
+              <>
+                <label className="field">
+                  重排接口地址（可选，默认和对话模型相同）
+                  <input value={f.rerankBaseUrl} placeholder="例如 https://api.siliconflow.cn/v1" onChange={(e) => set({ rerankBaseUrl: e.target.value })} />
+                </label>
+                <label className="field">
+                  重排接口 API Key（可选）
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    value={f.rerankApiKey}
+                    placeholder={sameProvider && cur.rerankApiKeyHint ? `${cur.rerankApiKeyHint}，留空表示不修改` : '地址和对话模型相同时，留空表示用对话模型的 Key'}
+                    onChange={(e) => set({ rerankApiKey: e.target.value })}
+                  />
+                </label>
+              </>
+            )}
           </>
         )}
         <div className="row end">
@@ -238,9 +280,10 @@ export function ModelSettingsPanel() {
         {err && <div className="error">{err}</div>}
         {msg && <div className="notice">{msg}</div>}
         {check && (
-          <div className={check.ok && (check.embedOk || localHash) ? 'notice' : 'error'}>
+          <div className={check.ok && (check.embedOk || localHash) && (check.rerankOk || !f.rerankModel.trim()) ? 'notice' : 'error'}>
             <div>对话模型：{check.ok ? `可用，${check.latencyMs} 毫秒，回复「${check.reply}」` : `失败：${check.error}`}</div>
             <div>向量模型：{check.embedOk ? `可用，${check.embedDim} 维` : `失败：${check.embedError}`}</div>
+            {f.rerankModel.trim() && <div>重排模型：{check.rerankOk ? '可用，相关文本排在前面' : `失败：${check.rerankError}`}</div>}
           </div>
         )}
       </section>

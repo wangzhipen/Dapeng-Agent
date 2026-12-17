@@ -32,6 +32,7 @@ type Expect struct {
 	Tool     string   `yaml:"tool" json:"tool,omitempty"`         // 必须调用的工具
 	Keywords []string `yaml:"keywords" json:"keywords,omitempty"` // 回答中应出现的关键词
 	Sources  []string `yaml:"sources" json:"sources,omitempty"`   // 检索结果应命中的文档来源
+	Evidence []string `yaml:"evidence" json:"evidence,omitempty"` // 检索到的片段里应包含的原文（比文档级更细，用于对比切分策略）
 	Citation bool     `yaml:"citation" json:"citation,omitempty"` // 回答必须带 [n] 引用
 	Refuse   bool     `yaml:"refuse" json:"refuse,omitempty"`     // 应该拒答（知识库没有相关资料）
 }
@@ -276,48 +277,4 @@ func Compare(sums []Summary) string {
 	row("平均延迟", func(s Summary) string { return fmt.Sprintf("%.0f ms", s.AvgLatencyMS) })
 	row("平均 token", func(s Summary) string { return fmt.Sprintf("%.0f", s.AvgTokens) })
 	return b.String()
-}
-
-// RetrievalResult 是一种检索策略的效果。
-type RetrievalResult struct {
-	Mode   string  `json:"mode"`
-	Recall float64 `json:"recallAtK"`
-	MRR    float64 `json:"mrr"`
-	K      int     `json:"k"`
-}
-
-// Retrieval 对比 vector / keyword / hybrid 三种检索策略在评测集上的 Recall@K 与 MRR。
-func Retrieval(ctx context.Context, kb *rag.KB, cases []Case, k int) ([]RetrievalResult, error) {
-	var out []RetrievalResult
-	for _, mode := range []string{"vector", "keyword", "hybrid"} {
-		res := RetrievalResult{Mode: mode, K: k}
-		n := 0
-		for _, c := range cases {
-			if len(c.Expect.Sources) == 0 {
-				continue
-			}
-			n++
-			hits, err := kb.Search(ctx, c.Question, rag.SearchOptions{TopK: k, Mode: mode})
-			if err != nil {
-				return nil, err
-			}
-			rank := 0
-			for i, h := range hits {
-				for _, want := range c.Expect.Sources {
-					if h.Source == want && rank == 0 {
-						rank = i + 1
-					}
-				}
-			}
-			if rank > 0 {
-				res.Recall++
-				res.MRR += 1 / float64(rank)
-			}
-		}
-		if n > 0 {
-			res.Recall, res.MRR = round(res.Recall/float64(n)), round(res.MRR/float64(n))
-		}
-		out = append(out, res)
-	}
-	return out, nil
 }

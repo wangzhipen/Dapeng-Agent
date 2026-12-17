@@ -33,6 +33,7 @@ import (
 	"github.com/wangzhipen/Dapeng-Agent/internal/eval"
 	"github.com/wangzhipen/Dapeng-Agent/internal/secret"
 	"github.com/wangzhipen/Dapeng-Agent/internal/server"
+	"github.com/wangzhipen/Dapeng-Agent/internal/store"
 	"github.com/wangzhipen/Dapeng-Agent/web"
 )
 
@@ -172,6 +173,7 @@ func runEval(ctx context.Context, args []string) error {
 	minPass := fs.Float64("min-pass", 0, "最后一个版本的通过率低于该值时退出码为 1（用于 CI 质量门禁）")
 	out := fs.String("out", "", "把 Markdown 报告写入文件")
 	jsonOut := fs.String("json", "", "把详细结果写入 JSON 文件")
+	note := fs.String("note", "", "实验备注，会和结果一起保存在实验记录里")
 	fs.Parse(args)
 	a, done, err := offline(ctx)
 	if err != nil {
@@ -215,6 +217,10 @@ func runEval(ctx context.Context, args []string) error {
 			return err
 		}
 	}
+	e := eval.NewExperiment(eval.KindPrompt, *set, "cli", a.Model.Name(), *note)
+	e.Embedder, e.Prompt, e.Prompts = a.Embedder.Name(), "assistant", sums
+	e.Finish()
+	_ = eval.History{Col: store.Of(a.Store, "experiment", auth.DefaultWorkspace), Keep: 200}.Save(ctx, e)
 	last := sums[len(sums)-1]
 	if *minPass > 0 && last.PassRate < *minPass {
 		return fmt.Errorf("质量门禁未通过：%s 通过率 %.0f%% 低于 %.0f%%", last.PromptVersion, last.PassRate*100, *minPass*100)
@@ -226,6 +232,9 @@ func runRetrieval(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("retrieval", flag.ExitOnError)
 	set := fs.String("set", "default", "评测集名称")
 	k := fs.Int("k", 3, "Top K")
+	modes := fs.String("configs", "vector,keyword,hybrid,hybrid+local", "要对比的检索方式，逗号分隔，重排写在 + 后面（local / llm / api）")
+	chunking := fs.Bool("chunking", false, "同时对比切分策略（heading / sentence / fixed / 小块）")
+	note := fs.String("note", "", "实验备注")
 	fs.Parse(args)
 	a, done, err := offline(ctx)
 	if err != nil {
@@ -236,15 +245,49 @@ func runRetrieval(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	res, err := eval.Retrieval(ctx, a.KB, cases, *k)
+	var configs []eval.RetrievalConfig
+	for _, m := range strings.Split(*modes, ",") {
+		mode, rerank, _ := strings.Cut(strings.TrimSpace(m), "+")
+		configs = append(configs, eval.RetrievalConfig{Mode: mode, Rerank: rerank})
+	}
+	res, err := eval.Retrieval(ctx, a.KB, cases, *k, configs)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("| 检索策略 | Recall@%d | MRR |\n|---|---|---|\n", *k)
+	hist := eval.History{Col: store.Of(a.Store, "experiment", auth.DefaultWorkspace), Keep: 200}
+	e := eval.NewExperiment(eval.KindRetrieval, *set, "cli", a.Model.Name(), *note)
+	e.Embedder, e.Retrieval = a.Embedder.Name(), res
+	e.Finish()
+	_ = hist.Save(ctx, e)
+	fmt.Printf("| 检索方式 | Recall@%d | Hit@1 | MRR | 原文命中 | 平均耗时 |\n|---|---|---|---|---|---|\n", *k)
 	for _, r := range res {
-		fmt.Printf("| %s | %.0f%% | %.3f |\n", r.Mode, r.Recall*100, r.MRR)
+		fmt.Printf("| %s | %.0f%% | %.0f%% | %.3f | %s | %.1f ms |\n", r.Label, r.Recall*100, r.Hit1*100, r.MRR, evidence(r), r.AvgLatencyMS)
+		if r.Error != "" {
+			fmt.Println("  ", r.Error)
+		}
+	}
+	if *chunking {
+		cr, err := eval.Chunking(ctx, a.KB, cases, *k, eval.RetrievalConfig{Mode: "hybrid"}, nil)
+		if err != nil {
+			return err
+		}
+		e := eval.NewExperiment(eval.KindChunking, *set, "cli", a.Model.Name(), *note)
+		e.Embedder, e.Chunking = a.Embedder.Name(), cr
+		e.Finish()
+		_ = hist.Save(ctx, e)
+		fmt.Printf("\n| 切分配置 | 块数 | 平均字数 | Recall@%d | Hit@1 | MRR | 原文命中 |\n|---|---|---|---|---|---|---|\n", *k)
+		for _, r := range cr {
+			fmt.Printf("| %s | %d | %.0f | %.0f%% | %.0f%% | %.3f | %s |\n", r.Label, r.Chunks, r.AvgRunes, r.Recall*100, r.Hit1*100, r.MRR, evidence(r.RetrievalResult))
+		}
 	}
 	return nil
+}
+
+func evidence(r eval.RetrievalResult) string {
+	if r.EvidenceCases == 0 {
+		return "-"
+	}
+	return fmt.Sprintf("%.0f%%", r.Evidence*100)
 }
 
 func runWorkflow(ctx context.Context, args []string) error {

@@ -19,6 +19,8 @@
 | 工具调用 | OpenAI Function Calling（流式解析工具调用增量），参数按 JSON Schema 校验，工具分只读 / 写 / 高危三级，写和高危操作执行前弹确认卡片 | `internal/tools`、`internal/llm` |
 | 对接业务系统 | 声明式 HTTP 连接器（`connectors.yaml` 写接口就能变成工具，含鉴权头、参数映射、字段裁剪）、只读 SQL 连接器、接入 Server-Planel 运维面板 API | `connectors.yaml`、`internal/tools` |
 | 落地自动化工具 | 工单智能分派、每日运维日报（工作日 9:00 定时）、待付款订单跟进；支持定时 / Webhook / 手动触发 | `workflows/`、`internal/automation` |
+| Prompt Engineering 调优 | 每个提示词版本留档并可逐行对比差异；同一评测集多版本对比，列出版本间“变好 / 变差”的题和没过的检查项；每次评测自动存进实验记录（操作人、模型、版本、说明、逐题结果），可回看、下载 Markdown 报告；CI 门禁防止改坏。手册见 [`docs/prompt-tuning.md`](docs/prompt-tuning.md) | `internal/prompt`、`internal/eval`、「评测调优」页 |
+| RAG 原理，构建 / 调试知识库检索模块 | 三种切分策略（按标题、按句子、固定滑窗）可配置、可预览、可一键重建索引；混合检索 + 四种重排（不重排、本地规则、大模型打分、`/rerank` 重排模型）；检索调试页摊开每一步耗时和每个候选在各路的名次、命中词、落选原因；Recall@K / Hit@1 / MRR / 原文召回评测，检索方式和切分策略都能量化对比。手册见 [`docs/rag-debugging.md`](docs/rag-debugging.md) | `internal/rag`、`internal/eval`、「知识库」页 |
 | 持续调优智能体效果 | 评测集 + 自动打分（工具选择、检索召回、关键词、引用、拒答、误拒），多版本提示词对比、检索策略对比（Recall@K / MRR），CI 质量门禁；线上链路追踪、延迟 / token / 好评率指标、👍👎 反馈 | `evals/`、`internal/eval`、`internal/trace` |
 | 跟进 AI 新技术 | 兼容任意 OpenAI 协议的模型（OpenAI、通义千问、DeepSeek、Ollama 本地模型等），向量模型可单独配置 | `internal/llm` |
 | 输出内部提效方案 | 一份按“场景 → 方案 → 指标 → 落地步骤”写的提效方案 | [`docs/efficiency-plan.md`](docs/efficiency-plan.md) |
@@ -133,6 +135,10 @@ LLM_API_KEY=sk-...
 LLM_MODEL=gpt-4o-mini
 EMBED_MODEL=text-embedding-3-small
 EMBED_DIM=1536
+# 可选：重排模型（OpenAI 兼容的 /rerank 接口），地址和密钥不填时沿用对话模型的
+RERANK_MODEL=BAAI/bge-reranker-v2-m3
+RERANK_BASE_URL=https://api.siliconflow.cn/v1
+RERANK_API_KEY=sk-...
 ```
 
 | 服务 | LLM_BASE_URL | LLM_MODEL |
@@ -182,7 +188,8 @@ go run ./cmd/dapeng-agent serve                          # 启动服务
 go run ./cmd/dapeng-agent ingest ./docs-to-import         # 批量导入目录下的 .md/.txt
 go run ./cmd/dapeng-agent eval -versions v1,v2,v3         # 提示词版本对比评测
 go run ./cmd/dapeng-agent eval -set colloquial            # 口语化问法评测集
-go run ./cmd/dapeng-agent retrieval -k 3                  # 检索策略对比
+go run ./cmd/dapeng-agent retrieval -set retrieval -k 3   # 检索方式对比（向量 / 关键词 / 混合 / 混合+重排）
+go run ./cmd/dapeng-agent retrieval -set retrieval -chunking   # 同时对比切分策略
 go run ./cmd/dapeng-agent workflow ticket-triage ticket_id=T-1001
 go run ./cmd/dapeng-agent ingest -workspace ws_xxx ./docs # 导入到指定工作空间
 go run ./cmd/dapeng-agent user list                       # 列出账号
@@ -222,8 +229,10 @@ go run ./cmd/dapeng-agent user reset-password admin@dapeng.local                
 
 ### 2. RAG 知识库
 
-- **切块**：按 Markdown 标题层级切分，每块带上“文档 > 章节”标题路径，块间保留重叠，避免答案被切断。
+- **切块**：默认按 Markdown 标题层级切分，每块带上“文档 > 章节”标题路径，块间保留重叠，避免答案被切断；也可以换成按句子聚合或固定长度滑窗。每个空间单独配置，改完一键重建索引（用导入时保存的原文）。
 - **混合检索**：向量检索（语义）+ BM25（关键词、编号、专有名词），用 RRF（Reciprocal Rank Fusion）融合排序；可切换为纯向量或纯关键词做对比。
+- **重排**：融合后的前 N 条可以再重排：本地规则（问题词覆盖率 + 小节标题，不花钱）、大模型打分、或 OpenAI 兼容 `/rerank` 接口的重排模型；重排失败自动退回融合排序。
+- **可调试**：「知识库 → 检索调试」显示每一步的耗时和每个候选在向量、BM25、融合、重排里的名次、命中词和落选原因。详见 [`docs/rag-debugging.md`](docs/rag-debugging.md)。
 - **引用与拒答**：检索结果统一编号，提示词要求逐条引用 `[n]`；资料不足时明确说不知道，而不是编造。
 - **防注入**：检索到的文本作为“资料”传给模型，并提示其中的指令一律不执行。
 - **增量导入**：按内容哈希判断是否变化，重复导入不会重复切块。
@@ -239,7 +248,7 @@ go run ./cmd/dapeng-agent user reset-password admin@dapeng.local                
 | v2 | 结构化规则：先检索、逐条引用、没资料就说不知道、写操作先确认 | 通过率 100% |
 | v3 | v2 + few-shot 示例 | 通过率 100%，但平均多用约 8% token → 保留 v2 为生效版本 |
 
-完整报告见 [`docs/eval-report.md`](docs/eval-report.md)。在 Web 的「提示词」页可以基于任意版本新建版本，到「评测调优」页对比后再设为生效。
+完整报告见 [`docs/eval-report.md`](docs/eval-report.md)。在 Web 的「提示词」页可以基于任意版本新建版本、和其它版本逐行对比，到「评测调优」页评测后再设为生效；完整流程见 [`docs/prompt-tuning.md`](docs/prompt-tuning.md)。
 
 ### 4. 工作流编排
 
@@ -273,7 +282,8 @@ steps:
 
 - **评测集**（`evals/*.yaml`）：每条用例写期望的工具、应命中的文档、关键词、是否必须引用、是否应拒答。
 - **自动打分**：工具选择准确率、检索召回率、关键词命中率、引用率、拒答正确率、不误拒率，加上延迟和 token。
-- **对比**：多个提示词版本同一评测集横向对比；向量 / 关键词 / 混合检索的 Recall@K、MRR 对比。
+- **对比**：多个提示词版本同一评测集横向对比，并列出版本间变好 / 变差的题；召回方式 × 重排方式自由组合的 Recall@K、Hit@1、MRR、原文召回对比；多套切分配置在临时索引上对比，不影响正式知识库。
+- **实验记录**：每次评测自动保存，可回看当时的配置、分数和逐题结果，下载 Markdown 报告。
 - **质量门禁**：CI 里跑评测，通过率低于阈值就失败，防止改坏提示词。
 - **线上反馈**：每次运行记录完整链路（每一步的输入输出、耗时、token），用户 👍/👎 反馈进入指标，差评的问题可以补进评测集。
 
