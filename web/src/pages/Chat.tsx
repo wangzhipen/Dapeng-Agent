@@ -51,7 +51,10 @@ export default function ChatPage() {
     api.get<ToolInfo[]>('/api/tools').then(setTools)
     api.get<PromptTemplate[]>('/api/prompts').then(setPrompts)
   }, [])
-  useEffect(() => endRef.current?.scrollIntoView({ behavior: 'smooth' }), [msgs])
+  // 新版浏览器的 scrollIntoView 会返回 Promise，不能直接作为 effect 的返回值（React 会把它当清理函数调用）
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [msgs])
 
   const profile = agents.find((a) => a.id === agent)
   const tpl = prompts.find((p) => p.id === profile?.prompt)

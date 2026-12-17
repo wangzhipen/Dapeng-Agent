@@ -1,0 +1,12 @@
+{
+  "name": "dapeng-agent-e2e",
+  "private": true,
+  "version": "0.1.0",
+  "description": "浏览器端到端测试和截图（Playwright）",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0"
+  }
+}

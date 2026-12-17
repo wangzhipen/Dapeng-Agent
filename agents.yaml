@@ -8,7 +8,7 @@ agents:
     max_steps: 6
     tools: [knowledge_search, calculator, current_time, biz_ticket_get, biz_ticket_list, biz_ticket_create, biz_employee_find]
     examples:
-      - 出差去上海住酒店一晚最多能报多少？
+      - 出差去上海，住宿每晚最多报销多少？
       - VPN 一直提示认证失败怎么办？
       - 帮我查一下工单 T-1003 的进度
       - 帮我创建工单：打印机卡纸，三楼的打印机打不出来
