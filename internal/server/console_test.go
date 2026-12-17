@@ -81,7 +81,25 @@ func TestConsoleContract(t *testing.T) {
 		b, _ := json.Marshal(h[0])
 		obj("hit", string(b), "n", "docId", "title", "source", "text", "score", "vector", "keyword")
 	}
+	first("kb doc chunks", call("GET", "/api/kb/docs/"+added["id"].(string)+"/chunks", ""), "id", "index", "heading", "text")
 	call("DELETE", "/api/kb/docs/"+added["id"].(string), "")
+
+	// 知识库页：检索调试、切分预览、检索配置
+	dbg := obj("kb debug", call("POST", "/api/kb/debug", `{"query":"发布窗口","rerank":"local"}`), "hits", "trace")
+	b, _ = json.Marshal(dbg["trace"])
+	tr0 := obj("trace", string(b), "query", "tokens", "mode", "topK", "recall", "minScore", "rerank", "reranker", "embedder", "store", "stages", "candidates")
+	b, _ = json.Marshal(tr0["stages"])
+	first("trace stages", string(b), "name", "ms", "count")
+	b, _ = json.Marshal(tr0["candidates"])
+	first("trace candidates", string(b), "chunkId", "docId", "title", "source", "text", "vectorRank", "vector", "keywordRank", "bm25", "rrf", "fusionRank", "coverage", "score", "rerankRank", "finalRank", "matched")
+	pv := obj("chunk preview", call("POST", "/api/kb/chunk-preview", `{"text":"# 标题\n\n## 小节\n第一句。第二句。","chunk":{"strategy":"heading","maxRunes":360,"overlap":60}}`), "chunk", "pieces", "count", "avgRunes", "maxRunes", "minRunes", "sourceRunes")
+	b, _ = json.Marshal(pv["pieces"])
+	first("chunk pieces", string(b), "text", "runes")
+	kc := obj("kb config", call("GET", "/api/kb/config", ""), "chunk", "mode", "topK", "rerank", "candidates", "minScore", "strategies", "rerankModes", "chatModel", "embedder", "store", "docsWithoutSource")
+	b, _ = json.Marshal(kc["chunk"])
+	obj("kb config chunk", string(b), "strategy", "maxRunes", "overlap")
+	obj("kb config save", call("PUT", "/api/kb/config", `{"chunk":{"strategy":"heading","maxRunes":360,"overlap":60},"mode":"hybrid","topK":4,"rerank":"none","candidates":20}`), "config", "chunkChanged")
+	obj("kb reindex", call("POST", "/api/kb/reindex", ""), "chunk", "rebuilt", "missing", "chunks")
 
 	// 提示词页：新增版本、切换生效版本
 	p := first("prompts", call("GET", "/api/prompts", ""), "id", "name", "description", "active", "versions")
@@ -91,6 +109,9 @@ func TestConsoleContract(t *testing.T) {
 	if !strings.Contains(call("GET", "/api/prompts", ""), `"active":"v9"`) {
 		t.Fatal("切换生效版本没有生效")
 	}
+
+	// 提示词页：版本对比
+	obj("prompt diff", call("GET", "/api/prompts/assistant/diff?from=v1&to=v2", ""), "from", "to", "system", "user", "added", "removed")
 
 	// 工作流页：定义、运行、审批、运行记录、定时任务
 	first("workflows", call("GET", "/api/workflows", ""), "id", "name", "description", "inputs", "steps")
@@ -109,10 +130,21 @@ func TestConsoleContract(t *testing.T) {
 
 	// 评测页
 	first("eval cases", call("GET", "/api/eval/cases", ""), "id", "agent", "question", "expect")
-	sum := obj("eval run", call("POST", "/api/eval/run", `{"versions":["v2"]}`), "summaries")
+	sum := obj("eval run", call("POST", "/api/eval/run", `{"versions":["v2"]}`), "id", "summaries", "best")
 	b, _ = json.Marshal(sum["summaries"].([]any)[0])
 	obj("summary", string(b), "promptVersion", "model", "cases", "passRate", "avgScore", "metrics", "avgLatencyMs", "avgTokens", "results")
-	first("retrieval", call("POST", "/api/eval/retrieval", `{"k":3}`), "mode", "recallAtK", "mrr", "k")
+	ret := obj("retrieval", call("POST", "/api/eval/retrieval", `{"k":3}`), "id", "results", "best")
+	b, _ = json.Marshal(ret["results"])
+	first("retrieval results", string(b), "label", "mode", "rerank", "recallAtK", "hitAt1", "mrr", "evidenceRecall", "k", "perCase")
+
+	first("eval sets", call("GET", "/api/eval/sets", ""), "name", "cases", "retrievalCases")
+	ch := obj("chunking", call("POST", "/api/eval/chunking", `{"set":"retrieval","chunks":[{"strategy":"fixed","maxRunes":300,"overlap":30}]}`), "id", "results", "best")
+	b, _ = json.Marshal(ch["results"])
+	first("chunking results", string(b), "chunk", "label", "chunks", "avgRunes", "buildMs", "recallAtK", "hitAt1", "mrr", "perCase")
+	exp := first("experiments", call("GET", "/api/eval/experiments", ""), "id", "kind", "createdAt", "actor", "set", "model", "labels", "best", "bestValue", "metric")
+	obj("experiment", call("GET", "/api/eval/experiments/"+exp["id"].(string), ""), "id", "kind", "chunking")
+	b, _ = json.Marshal(obj("prompt experiment", call("GET", "/api/eval/experiments/"+sum["id"].(string), ""), "prompts", "markdown")["prompts"])
+	first("prompt experiment summaries", string(b), "promptVersion", "avgScore", "results")
 
 	// 观测页
 	tr := first("traces", call("GET", "/api/traces?limit=100&kind=chat", ""), "id", "kind", "agent", "model", "question", "answer", "status", "steps", "tokens", "durationMs", "citations", "feedback", "startedAt")
@@ -180,10 +212,10 @@ func TestConsoleContractAccounts(t *testing.T) {
 	// 平台配置页面（Settings.tsx）用到的字段
 	var model map[string]any
 	b.must("GET", "/api/admin/settings/model", "", 200, &model)
-	has("model", model, "provider", "baseUrl", "model", "embedModel", "embedBaseUrl", "embedDim", "apiKeyHint", "embedApiKeyHint", "source", "running", "runningEmbedder", "embedPending", "providers")
+	has("model", model, "provider", "baseUrl", "model", "embedModel", "embedBaseUrl", "embedDim", "apiKeyHint", "embedApiKeyHint", "rerankApiKeyHint", "source", "running", "runningEmbedder", "embedPending", "providers")
 	var check map[string]any
 	b.must("POST", "/api/admin/settings/model/test", `{"provider":"mock"}`, 200, &check)
-	has("model check", check, "ok", "latencyMs", "embedOk")
+	has("model check", check, "ok", "latencyMs", "embedOk", "rerankOk")
 	var conns map[string]any
 	b.must("PUT", "/api/admin/vars/CONTRACT_VAR", `{"value":"v","secret":true}`, 200, &conns)
 	has("connectors", conns, "connectors", "vars", "example")

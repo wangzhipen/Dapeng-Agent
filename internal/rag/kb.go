@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/wangzhipen/Dapeng-Agent/internal/llm"
+	"github.com/wangzhipen/Dapeng-Agent/internal/store"
 	"github.com/wangzhipen/Dapeng-Agent/internal/textutil"
 )
 
@@ -31,15 +32,21 @@ type Hit struct {
 	Vector   float64 `json:"vector"` // 向量余弦相似度
 	Keyword  float64 `json:"keyword"`
 	Coverage float64 `json:"coverage"`
+	// Rerank 是重排模型给的相关度（0~1），只有开启重排时才有。
+	Rerank *float64 `json:"rerank,omitempty"`
 }
 
-// SearchOptions 控制检索。
+// SearchOptions 控制检索。未填写的项使用知识库的检索配置（见 Config）。
 type SearchOptions struct {
 	TopK int
-	// Mode: hybrid（默认）| vector | keyword，便于在评测中对比检索策略。
+	// Mode: hybrid | vector | keyword，便于在评测中对比检索策略。
 	Mode string
-	// MinScore 过滤低相关结果。
+	// MinScore 过滤低相关结果；小于 0 表示不过滤。
 	MinScore float64
+	// Rerank: none | local | llm | api。
+	Rerank string
+	// Candidates 是送去重排的候选数。
+	Candidates int
 }
 
 // KB 是知识库：组合向量存储、Embedding 模型和内存 BM25 索引。
@@ -49,17 +56,24 @@ type KB struct {
 
 	store    Store
 	embedder llm.Embedder
-	chunkOpt ChunkOptions
+
+	// sources 保存文档原文，用于换切分策略后重建索引；为 nil 时不保存。
+	sources *store.Collection
+	// meta 保存检索配置；为 nil 时配置只在内存里。
+	meta *store.Collection
+	// rerankers 按重排方式提供实现，由应用注入（llm / api 依赖平台的模型配置）。
+	rerankers func(mode string) (Reranker, error)
 
 	mu    sync.RWMutex
+	cfg   Config
 	bm25  *bm25Index
 	docs  map[string]Document
 	ready bool
 }
 
 // NewKB 创建知识库并从存储加载关键词索引。
-func NewKB(ctx context.Context, store Store, embedder llm.Embedder) (*KB, error) {
-	kb := &KB{store: store, embedder: embedder, chunkOpt: DefaultChunkOptions}
+func NewKB(ctx context.Context, st Store, embedder llm.Embedder) (*KB, error) {
+	kb := &KB{store: st, embedder: embedder, cfg: DefaultConfig()}
 	return kb, kb.reload(ctx)
 }
 
@@ -101,6 +115,11 @@ func DocID(source string) string {
 
 // Ingest 导入一篇文档：切分 → 向量化 → 写入存储 → 刷新关键词索引。内容未变化时跳过。
 func (kb *KB) Ingest(ctx context.Context, title, source, text string, tags []string) (Document, error) {
+	return kb.ingest(ctx, title, source, text, tags, false, time.Time{})
+}
+
+// ingest 是导入的实现；force 为 true 时即使内容没变也重新切分（重建索引用），created 非零时沿用原导入时间。
+func (kb *KB) ingest(ctx context.Context, title, source, text string, tags []string, force bool, created time.Time) (Document, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return Document{}, errors.New("文档内容为空")
@@ -111,8 +130,7 @@ func (kb *KB) Ingest(ctx context.Context, title, source, text string, tags []str
 	if title == "" {
 		title = strings.TrimSuffix(filepath.Base(source), filepath.Ext(source))
 	}
-	sum := sha256.Sum256([]byte(title + "\x00" + text))
-	hash := hex.EncodeToString(sum[:])
+	hash := contentHash(title, text)
 	id := DocID(source)
 	if kb.Namespace != "" {
 		id = DocID(kb.Namespace + "\x00" + source)
@@ -120,10 +138,22 @@ func (kb *KB) Ingest(ctx context.Context, title, source, text string, tags []str
 	kb.mu.RLock()
 	old, exists := kb.docs[id]
 	kb.mu.RUnlock()
-	if exists && old.Hash == hash {
+	if exists && old.Hash == hash && !force {
+		// 内容没变就不重新切分；但早期导入的文档没存原文，借这次导入补上，之后才能按新配置重建
+		if kb.sources != nil {
+			var src source_
+			if err := kb.sources.Get(ctx, id, &src); errors.Is(err, store.ErrNotFound) {
+				if err := kb.sources.Put(ctx, id, source_{Title: title, Source: source, Tags: tags, Text: text}); err != nil {
+					return Document{}, fmt.Errorf("保存原文失败: %w", err)
+				}
+			}
+		}
 		return old, nil
 	}
-	pieces := Split(text, kb.chunkOpt)
+	pieces := kb.Config().Chunk.Chunk(text)
+	if len(pieces) == 0 {
+		return Document{}, errors.New("文档切分后没有内容")
+	}
 	inputs := make([]string, len(pieces))
 	for i, p := range pieces {
 		inputs[i] = embedInput(title, p)
@@ -133,14 +163,27 @@ func (kb *KB) Ingest(ctx context.Context, title, source, text string, tags []str
 		return Document{}, fmt.Errorf("向量化失败: %w", err)
 	}
 	doc := Document{ID: id, Title: title, Source: source, Tags: tags, Chunks: len(pieces), Runes: textutil.RuneLen(text), Hash: hash, CreatedAt: time.Now().UTC()}
+	if !created.IsZero() {
+		doc.CreatedAt = created
+	}
 	chunks := make([]Chunk, len(pieces))
 	for i, p := range pieces {
 		chunks[i] = Chunk{ID: fmt.Sprintf("%s#%03d", id, i), DocID: id, Index: i, Heading: p.Heading, Text: p.Text, Vector: vecs[i]}
+	}
+	if kb.sources != nil {
+		if err := kb.sources.Put(ctx, id, source_{Title: title, Source: source, Tags: tags, Text: text}); err != nil {
+			return Document{}, fmt.Errorf("保存原文失败: %w", err)
+		}
 	}
 	if err := kb.store.Upsert(ctx, doc, chunks); err != nil {
 		return Document{}, err
 	}
 	return doc, kb.reload(ctx)
+}
+
+func contentHash(title, text string) string {
+	sum := sha256.Sum256([]byte(title + "\x00" + text))
+	return hex.EncodeToString(sum[:])
 }
 
 // IngestDir 导入目录下的 .md / .txt 文件。
@@ -189,6 +232,11 @@ func (kb *KB) Delete(ctx context.Context, docID string) error {
 	if err := kb.store.Delete(ctx, docID); err != nil {
 		return err
 	}
+	if kb.sources != nil {
+		if err := kb.sources.Delete(ctx, docID); err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+	}
 	return kb.reload(ctx)
 }
 
@@ -208,97 +256,6 @@ func embedInput(title string, p Piece) string {
 		head += " > " + p.Heading
 	}
 	return head + "\n" + p.Text
-}
-
-// Search 混合检索：向量召回 + BM25 关键词召回，用 RRF（Reciprocal Rank Fusion）合并排序，
-// 再算一个 0~1 的相关度供“资料不足就拒答”使用。
-func (kb *KB) Search(ctx context.Context, query string, opt SearchOptions) ([]Hit, error) {
-	query = strings.TrimSpace(query)
-	if query == "" {
-		return nil, errors.New("检索内容为空")
-	}
-	if opt.TopK <= 0 {
-		opt.TopK = 4
-	}
-	if opt.Mode == "" {
-		opt.Mode = "hybrid"
-	}
-	recall := max(opt.TopK*5, 20)
-
-	type cand struct {
-		chunk        Chunk
-		vec, kw, rrf float64
-		vecOK, kwOK  bool
-	}
-	cands := map[string]*cand{}
-	get := func(c Chunk) *cand {
-		if x := cands[c.ID]; x != nil {
-			return x
-		}
-		x := &cand{chunk: c}
-		cands[c.ID] = x
-		return x
-	}
-	const rrfK = 60.0
-	if opt.Mode != "keyword" {
-		vecs, err := kb.embedder.Embed(ctx, []string{query})
-		if err != nil {
-			return nil, fmt.Errorf("向量化问题失败: %w", err)
-		}
-		res, err := kb.store.VectorSearch(ctx, vecs[0], recall)
-		if err != nil {
-			return nil, err
-		}
-		for rank, r := range res {
-			c := get(r.Chunk)
-			c.vec, c.vecOK = r.Score, true
-			c.rrf += 1 / (rrfK + float64(rank+1))
-		}
-	}
-	kb.mu.RLock()
-	idx, docs := kb.bm25, kb.docs
-	kb.mu.RUnlock()
-	qTokens := textutil.Tokens(query)
-	if opt.Mode != "vector" {
-		for rank, r := range idx.search(qTokens, recall) {
-			c := get(r.Chunk)
-			c.kw, c.kwOK = r.Score, true
-			c.rrf += 1 / (rrfK + float64(rank+1))
-		}
-	}
-	list := make([]*cand, 0, len(cands))
-	for _, c := range cands {
-		if c.chunk.Text == "" {
-			c.chunk = idx.byID[c.chunk.ID]
-		}
-		list = append(list, c)
-	}
-	sort.Slice(list, func(i, j int) bool {
-		if list[i].rrf == list[j].rrf {
-			return list[i].chunk.ID < list[j].chunk.ID
-		}
-		return list[i].rrf > list[j].rrf
-	})
-	var hits []Hit
-	for _, c := range list {
-		doc := docs[c.chunk.DocID]
-		cov := coverage(qTokens, doc.Title+" "+c.chunk.Heading+" "+c.chunk.Text)
-		score := 0.5*math.Max(c.vec, 0) + 0.5*cov
-		if opt.Mode == "keyword" {
-			score = cov
-		}
-		if score < opt.MinScore {
-			continue
-		}
-		hits = append(hits, Hit{
-			N: len(hits) + 1, ChunkID: c.chunk.ID, DocID: c.chunk.DocID, Title: doc.Title, Source: doc.Source,
-			Heading: c.chunk.Heading, Text: c.chunk.Text, Score: round3(score), Vector: round3(c.vec), Keyword: round3(c.kw), Coverage: round3(cov),
-		})
-		if len(hits) >= opt.TopK {
-			break
-		}
-	}
-	return hits, nil
 }
 
 // coverage 是问题中有区分度的词元（中文二元词、英文单词）在片段里出现的比例。

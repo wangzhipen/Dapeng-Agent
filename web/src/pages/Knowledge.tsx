@@ -1,32 +1,37 @@
 import { useEffect, useState } from 'react'
-import { api, atLeast, fmtTime, type Doc, type Hit } from '../api'
+import { api, atLeast, chunkLabel, fmtTime, type Doc, type DocChunk, type KBConfigView } from '../api'
 import { useSession } from '../session'
+import ChunkPreviewPanel from './knowledge/ChunkPreview'
+import ConfigPanel from './knowledge/Config'
+import DebugPanel from './knowledge/Debug'
+import { MODE_NAME, RERANK_NAME, errText } from './knowledge/shared'
+
+const TABS = [
+  ['docs', '文档'],
+  ['debug', '检索调试'],
+  ['chunk', '切分预览'],
+  ['config', '检索配置'],
+] as const
+type Tab = (typeof TABS)[number][0]
 
 export default function KnowledgePage() {
-  const canEdit = atLeast(useSession().role, 'member')
+  const role = useSession().role
+  const canEdit = atLeast(role, 'member')
+  const isAdmin = atLeast(role, 'admin')
+  const [tab, setTab] = useState<Tab>('docs')
   const [docs, setDocs] = useState<Doc[]>([])
-  const [query, setQuery] = useState('VPN 密码输错几次会锁定？')
-  const [mode, setMode] = useState('hybrid')
-  const [hits, setHits] = useState<Hit[] | null>(null)
-  const [took, setTook] = useState(0)
+  const [cfg, setCfg] = useState<KBConfigView | null>(null)
   const [title, setTitle] = useState('')
   const [text, setText] = useState('')
   const [msg, setMsg] = useState('')
+  const [view, setView] = useState<{ doc: Doc; chunks: DocChunk[] } | null>(null)
 
   const load = () => api.get<{ documents: Doc[] }>('/api/kb/docs').then((r) => setDocs(r.documents ?? []))
+  const loadCfg = () => api.get<KBConfigView>('/api/kb/config').then(setCfg)
   useEffect(() => {
     load()
+    loadCfg()
   }, [])
-
-  const search = async () => {
-    try {
-      const r = await api.post<{ hits: Hit[]; durationMs: number }>('/api/kb/search', { query, topK: 5, mode })
-      setHits(r.hits ?? [])
-      setTook(r.durationMs)
-    } catch (e) {
-      setMsg((e as Error).message)
-    }
-  }
 
   const addText = async () => {
     if (!title.trim() || !text.trim()) return
@@ -37,7 +42,7 @@ export default function KnowledgePage() {
       setMsg('已导入')
       load()
     } catch (e) {
-      setMsg((e as Error).message)
+      setMsg(errText(e))
     }
   }
 
@@ -52,7 +57,7 @@ export default function KnowledgePage() {
       setMsg(`已上传 ${files.length} 个文件`)
       load()
     } catch (e) {
-      setMsg((e as Error).message)
+      setMsg(errText(e))
     }
   }
 
@@ -62,7 +67,15 @@ export default function KnowledgePage() {
       await api.del(`/api/kb/docs/${d.id}`)
       load()
     } catch (e) {
-      setMsg((e as Error).message)
+      setMsg(errText(e))
+    }
+  }
+
+  const showChunks = async (d: Doc) => {
+    try {
+      setView({ doc: d, chunks: await api.get<DocChunk[]>(`/api/kb/docs/${d.id}/chunks`) })
+    } catch (e) {
+      setMsg(errText(e))
     }
   }
 
@@ -71,81 +84,85 @@ export default function KnowledgePage() {
       <header className="page-head">
         <div>
           <h2>知识库（RAG）</h2>
-          <p className="muted">Markdown 按标题层级切块，向量检索 + BM25 关键词检索用 RRF 融合，回答时带编号引用。</p>
+          <p className="muted">
+            {cfg ? (
+              <>当前配置：切分 {chunkLabel(cfg.chunk)}，{MODE_NAME[cfg.mode] ?? cfg.mode}，{RERANK_NAME[cfg.rerank] ?? cfg.rerank}，取前 {cfg.topK} 条。回答时带编号引用。</>
+            ) : '文档切块后用向量检索和 BM25 关键词检索召回，RRF 融合排序，可选重排，回答时带编号引用。'}
+          </p>
         </div>
       </header>
 
-      <section className="card">
-        <h3>检索测试</h3>
-        <div className="row">
-          <input className="grow" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && search()} />
-          <select value={mode} onChange={(e) => setMode(e.target.value)}>
-            <option value="hybrid">混合检索（RRF）</option>
-            <option value="vector">仅向量</option>
-            <option value="keyword">仅关键词（BM25）</option>
-          </select>
-          <button className="primary" onClick={search}>检索</button>
-        </div>
-        {msg && !canEdit && <div className="error">{msg}</div>}
-        {hits && <p className="muted small">耗时 {took} ms</p>}
-        {hits && (
-          <table>
-            <thead>
-              <tr><th>#</th><th>文档 / 小节</th><th>相关度</th><th>向量</th><th>关键词</th><th>内容</th></tr>
-            </thead>
-            <tbody>
-              {hits.map((h) => (
-                <tr key={h.n}>
-                  <td>{h.n}</td>
-                  <td>{h.title}<br /><small className="muted">{h.heading}</small></td>
-                  <td>{h.score.toFixed(3)}</td>
-                  <td>{h.vector.toFixed(3)}</td>
-                  <td>{h.keyword.toFixed(2)}</td>
-                  <td className="clip">{h.text}</td>
-                </tr>
-              ))}
-              {hits.length === 0 && <tr><td colSpan={6} className="muted">没有结果</td></tr>}
-            </tbody>
-          </table>
-        )}
-      </section>
-
-      <div className={canEdit ? 'grid2' : ''}>
-        {canEdit && <section className="card">
-          <h3>导入文档</h3>
-          <label className="file">
-            上传 .md / .txt 文件
-            <input type="file" multiple accept=".md,.txt,.markdown" onChange={(e) => upload(e.target.files)} />
-          </label>
-          <p className="muted small">或直接粘贴文本：</p>
-          <input placeholder="标题，例如：会议室预订规则" value={title} onChange={(e) => setTitle(e.target.value)} />
-          <textarea rows={6} placeholder="# 标题&#10;## 小节&#10;正文……" value={text} onChange={(e) => setText(e.target.value)} />
-          <div className="row end">
-            {msg && <span className="muted">{msg}</span>}
-            <button className="primary" onClick={addText}>导入</button>
-          </div>
-        </section>}
-
-        <section className="card">
-          <h3>文档列表（{docs.length}）</h3>
-          <table>
-            <thead>
-              <tr><th>标题</th><th>来源</th><th>块数</th><th>导入时间</th><th></th></tr>
-            </thead>
-            <tbody>
-              {docs.map((d) => (
-                <tr key={d.id}>
-                  <td>{d.title}</td>
-                  <td><small>{d.source}</small></td>
-                  <td>{d.chunks}</td>
-                  <td><small>{fmtTime(d.createdAt)}</small></td>
-                  <td>{canEdit && <button className="link danger" onClick={() => remove(d)}>删除</button>}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
+      <div className="tabs">
+        {TABS.map(([k, name]) => (
+          <button key={k} className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{name}</button>
+        ))}
       </div>
+
+      {tab === 'debug' && <DebugPanel cfg={cfg} />}
+      {tab === 'chunk' && <ChunkPreviewPanel cfg={cfg} docs={docs} />}
+      {tab === 'config' && <ConfigPanel cfg={cfg} canEdit={isAdmin} onSaved={() => { loadCfg(); load() }} />}
+
+      {tab === 'docs' && (
+        <div className={canEdit ? 'grid2' : ''}>
+          {canEdit && <section className="card">
+            <h3>导入文档</h3>
+            <label className="file">
+              上传 .md / .txt 文件
+              <input type="file" multiple accept=".md,.txt,.markdown" onChange={(e) => upload(e.target.files)} />
+            </label>
+            <p className="muted small">或直接粘贴文本：</p>
+            <input placeholder="标题，例如：会议室预订规则" value={title} onChange={(e) => setTitle(e.target.value)} />
+            <textarea rows={6} placeholder="# 标题&#10;## 小节&#10;正文……" value={text} onChange={(e) => setText(e.target.value)} />
+            <div className="row end">
+              {msg && <span className="muted">{msg}</span>}
+              <button className="primary" onClick={addText}>导入</button>
+            </div>
+          </section>}
+
+          <section className="card">
+            <h3>文档列表（{docs.length}）</h3>
+            {!canEdit && msg && <p className="error">{msg}</p>}
+            <table>
+              <thead>
+                <tr><th>标题</th><th>来源</th><th>块数</th><th>导入时间</th><th></th></tr>
+              </thead>
+              <tbody>
+                {docs.map((d) => (
+                  <tr key={d.id}>
+                    <td>{d.title}</td>
+                    <td><small>{d.source}</small></td>
+                    <td><button className="link" onClick={() => showChunks(d)}>{d.chunks}</button></td>
+                    <td><small>{fmtTime(d.createdAt)}</small></td>
+                    <td>{canEdit && <button className="link danger" onClick={() => remove(d)}>删除</button>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        </div>
+      )}
+
+      {view && (
+        <div className="modal-mask" onClick={() => setView(null)}>
+          <div className="modal wide" onClick={(e) => e.stopPropagation()}>
+            <div className="row between">
+              <h3 style={{ margin: 0 }}>{view.doc.title} · {view.chunks.length} 块</h3>
+              <button onClick={() => setView(null)}>关闭</button>
+            </div>
+            <div className="pieces">
+              {view.chunks.map((c) => (
+                <div className="piece" key={c.id}>
+                  <div className="piece-head">
+                    <span>#{c.index + 1} {c.heading}</span>
+                    <span>{[...c.text].length} 字</span>
+                  </div>
+                  <div className="piece-text">{c.text}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

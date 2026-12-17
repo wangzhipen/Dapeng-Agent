@@ -132,11 +132,18 @@ func (s *Server) Handler() http.Handler {
 	ws("POST /api/kb/upload", m, s.kbUpload)
 	ws("DELETE /api/kb/docs/{id}", m, s.kbDelete)
 	ws("POST /api/kb/search", v, s.kbSearch)
+	ws("POST /api/kb/debug", v, s.kbDebug)
+	ws("POST /api/kb/chunk-preview", v, s.kbChunkPreview)
+	ws("GET /api/kb/docs/{id}/chunks", v, s.kbDocChunks)
+	ws("GET /api/kb/config", v, s.kbConfig)
+	ws("PUT /api/kb/config", a, s.kbSetConfig)
+	ws("POST /api/kb/reindex", a, s.kbReindex)
 
 	// 提示词
 	ws("GET /api/prompts", v, func(w http.ResponseWriter, r *http.Request, c *call) { writeJSON(w, 200, c.RT.Prompts.List()) })
 	ws("POST /api/prompts/{id}/versions", a, s.promptAdd)
 	ws("POST /api/prompts/{id}/active", a, s.promptActive)
+	ws("GET /api/prompts/{id}/diff", v, s.promptDiff)
 
 	// 工作流和自动化
 	ws("GET /api/workflows", v, func(w http.ResponseWriter, r *http.Request, c *call) { writeJSON(w, 200, c.RT.Workflows.List()) })
@@ -149,8 +156,13 @@ func (s *Server) Handler() http.Handler {
 
 	// 评测和观测
 	ws("GET /api/eval/cases", v, s.evalCases)
+	ws("GET /api/eval/sets", v, s.evalSets)
 	ws("POST /api/eval/run", m, s.evalRun)
 	ws("POST /api/eval/retrieval", m, s.evalRetrieval)
+	ws("POST /api/eval/chunking", m, s.evalChunking)
+	ws("GET /api/eval/experiments", v, s.experiments)
+	ws("GET /api/eval/experiments/{id}", v, s.experimentGet)
+	ws("DELETE /api/eval/experiments/{id}", a, s.experimentDelete)
 	ws("GET /api/traces", v, s.traces)
 	ws("GET /api/traces/{id}", v, s.traceGet)
 	ws("GET /api/metrics", v, s.metrics)

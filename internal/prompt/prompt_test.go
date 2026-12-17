@@ -48,3 +48,17 @@ func TestRenderAndVersions(t *testing.T) {
 		t.Fatalf("重新加载后生效版本应是 v4：%s", v.Version)
 	}
 }
+
+func TestDiffLines(t *testing.T) {
+	d := DiffLines("a\nb\nc", "a\nB\nc\nd")
+	var ops string
+	for _, l := range d {
+		ops += l.Op
+	}
+	if ops != " -+ +" && ops != " +- +" {
+		t.Fatalf("对比结果不对：%q %+v", ops, d)
+	}
+	if len(DiffLines("", "")) != 0 {
+		t.Fatal("两个空文本应没有差异行")
+	}
+}

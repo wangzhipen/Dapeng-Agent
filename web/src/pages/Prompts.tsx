@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, fmtTime, type PromptTemplate } from '../api'
+import { api, fmtTime, type DiffLine, type PromptTemplate, type VersionDiff } from '../api'
 import { useSession } from '../session'
 
 export default function PromptsPage() {
@@ -10,6 +10,8 @@ export default function PromptsPage() {
   const [draft, setDraft] = useState({ version: '', note: '', system: '', user: '' })
   const [editing, setEditing] = useState(false)
   const [msg, setMsg] = useState('')
+  const [diffFrom, setDiffFrom] = useState('')
+  const [diff, setDiff] = useState<VersionDiff | null>(null)
 
   const load = () =>
     api.get<PromptTemplate[]>('/api/prompts').then((l) => {
@@ -26,6 +28,12 @@ export default function PromptsPage() {
 
   const tpl = list.find((t) => t.id === sel)
   const v = tpl?.versions.find((x) => x.version === ver) ?? tpl?.versions.find((x) => x.version === tpl.active)
+
+  useEffect(() => {
+    setDiff(null)
+    if (!sel || !v || !diffFrom || diffFrom === v.version) return
+    api.get<VersionDiff>(`/api/prompts/${sel}/diff?from=${encodeURIComponent(diffFrom)}&to=${encodeURIComponent(v.version)}`).then(setDiff, (e) => setMsg((e as Error).message))
+  }, [sel, v?.version, diffFrom])
 
   const startNew = () => {
     if (!tpl || !v) return
@@ -66,7 +74,7 @@ export default function PromptsPage() {
       <div className="split">
         <div className="list">
           {list.map((t) => (
-            <button key={t.id} className={`list-item ${t.id === sel ? 'active' : ''}`} onClick={() => { setSel(t.id); setVer(t.active); setEditing(false) }}>
+            <button key={t.id} className={`list-item ${t.id === sel ? 'active' : ''}`} onClick={() => { setSel(t.id); setVer(t.active); setEditing(false); setDiffFrom('') }}>
               <b>{t.name}</b>
               <small className="muted">{t.id} · 生效 {t.active} · 共 {t.versions.length} 版</small>
             </button>
@@ -96,13 +104,42 @@ export default function PromptsPage() {
                     <p>
                       <b>{v.version}</b> · {v.note} {v.createdAt && <small className="muted">（{fmtTime(v.createdAt)}）</small>}
                     </p>
-                    <p className="muted small">变量：{vars(v.system + (v.user ?? '')).join('、') || '无'}</p>
-                    <h4>System</h4>
-                    <pre className="prompt">{v.system}</pre>
-                    {v.user && (
+                    <div className="row between">
+                      <p className="muted small">变量：{vars(v.system + (v.user ?? '')).join('、') || '无'}</p>
+                      <label className="check small">
+                        和
+                        <select value={diffFrom} onChange={(e) => setDiffFrom(e.target.value)}>
+                          <option value="">（不对比）</option>
+                          {tpl.versions.filter((x) => x.version !== v.version).map((x) => <option key={x.version} value={x.version}>{x.version}</option>)}
+                        </select>
+                        对比
+                      </label>
+                    </div>
+                    {diff ? (
                       <>
-                        <h4>User 模板</h4>
-                        <pre className="prompt">{v.user}</pre>
+                        <p className="small">
+                          {diff.from} → {diff.to}：<span className="delta up">新增 {diff.added} 行</span>，<span className="delta down">删除 {diff.removed} 行</span>
+                          <span className="muted">（评测结果见「评测调优 → 提示词调优」）</span>
+                        </p>
+                        <h4>System</h4>
+                        <DiffView lines={diff.system} />
+                        {diff.user.length > 0 && (
+                          <>
+                            <h4>User 模板</h4>
+                            <DiffView lines={diff.user} />
+                          </>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <h4>System</h4>
+                        <pre className="prompt">{v.system}</pre>
+                        {v.user && (
+                          <>
+                            <h4>User 模板</h4>
+                            <pre className="prompt">{v.user}</pre>
+                          </>
+                        )}
                       </>
                     )}
                     {v.version !== tpl.active && (
@@ -133,6 +170,19 @@ export default function PromptsPage() {
           </section>
         )}
       </div>
+    </div>
+  )
+}
+
+function DiffView({ lines }: { lines: DiffLine[] }) {
+  return (
+    <div className="diff">
+      {lines.map((l, i) => (
+        <div key={i} className={l.op === '+' ? 'add' : l.op === '-' ? 'del' : ''}>
+          <span className="sign">{l.op === ' ' ? '' : l.op}</span>
+          {l.text || ' '}
+        </div>
+      ))}
     </div>
   )
 }

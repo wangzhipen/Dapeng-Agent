@@ -38,22 +38,27 @@ func invalid(format string, a ...any) error {
 
 // Model 是模型接入配置（明文只存在内存里）。
 type Model struct {
-	Provider     string    `json:"provider"` // openai | deepseek | dashscope | moonshot | zhipu | siliconflow | ollama | custom | mock
-	BaseURL      string    `json:"baseUrl"`
-	Model        string    `json:"model"`
-	APIKey       string    `json:"-"`
-	EmbedModel   string    `json:"embedModel"`   // local-hash 表示离线哈希向量
-	EmbedBaseURL string    `json:"embedBaseUrl"` // 空表示与对话模型相同
-	EmbedAPIKey  string    `json:"-"`            // 空表示与对话模型相同
-	EmbedDim     int       `json:"embedDim"`
-	UpdatedAt    time.Time `json:"updatedAt"`
-	UpdatedBy    string    `json:"updatedBy"`
+	Provider     string `json:"provider"` // openai | deepseek | dashscope | moonshot | zhipu | siliconflow | ollama | custom | mock
+	BaseURL      string `json:"baseUrl"`
+	Model        string `json:"model"`
+	APIKey       string `json:"-"`
+	EmbedModel   string `json:"embedModel"`   // local-hash 表示离线哈希向量
+	EmbedBaseURL string `json:"embedBaseUrl"` // 空表示与对话模型相同
+	EmbedAPIKey  string `json:"-"`            // 空表示与对话模型相同
+	EmbedDim     int    `json:"embedDim"`
+	// 重排服务（可选）：OpenAI 兼容的 /rerank 接口，例如 bge-reranker。地址和密钥为空时与对话模型相同。
+	RerankModel   string    `json:"rerankModel,omitempty"`
+	RerankBaseURL string    `json:"rerankBaseUrl,omitempty"`
+	RerankAPIKey  string    `json:"-"`
+	UpdatedAt     time.Time `json:"updatedAt"`
+	UpdatedBy     string    `json:"updatedBy"`
 }
 
 type modelRecord struct {
 	Model
-	APIKeySealed      string `json:"apiKey,omitempty"`
-	EmbedAPIKeySealed string `json:"embedApiKey,omitempty"`
+	APIKeySealed       string `json:"apiKey,omitempty"`
+	EmbedAPIKeySealed  string `json:"embedApiKey,omitempty"`
+	RerankAPIKeySealed string `json:"rerankApiKey,omitempty"`
 }
 
 // Var 是连接器变量，例如 BIZ_API_URL、PANEL_TOKEN。
@@ -105,7 +110,7 @@ func Open(ctx context.Context, st store.Store, box *secret.Box) (*Service, error
 	if err := st.Get(ctx, kindSetting, store.Global, idVars, &vr); err != nil && !errors.Is(err, store.ErrNotFound) {
 		return nil, err
 	}
-	sealed := mr != nil && (mr.APIKeySealed != "" || mr.EmbedAPIKeySealed != "")
+	sealed := mr != nil && (mr.APIKeySealed != "" || mr.EmbedAPIKeySealed != "" || mr.RerankAPIKeySealed != "")
 	for _, r := range vr {
 		sealed = sealed || (r.Secret && r.Stored != "")
 	}
@@ -114,10 +119,11 @@ func Open(ctx context.Context, st store.Store, box *secret.Box) (*Service, error
 	}
 	if mr != nil {
 		m := mr.Model
-		var e1, e2 error
+		var e1, e2, e3 error
 		m.APIKey, e1 = box.Unseal("model.apiKey", mr.APIKeySealed)
 		m.EmbedAPIKey, e2 = box.Unseal("model.embedApiKey", mr.EmbedAPIKeySealed)
-		if err := errors.Join(e1, e2); err != nil {
+		m.RerankAPIKey, e3 = box.Unseal("model.rerankApiKey", mr.RerankAPIKeySealed)
+		if err := errors.Join(e1, e2, e3); err != nil {
 			return nil, fmt.Errorf("读取模型配置: %w", err)
 		}
 		s.model = &m
@@ -207,14 +213,17 @@ var Providers = map[string]string{
 
 // ModelInput 是保存模型配置的请求。APIKey / EmbedAPIKey 为 nil 表示保持原值，空字符串表示清除。
 type ModelInput struct {
-	Provider     string  `json:"provider"`
-	BaseURL      string  `json:"baseUrl"`
-	Model        string  `json:"model"`
-	APIKey       *string `json:"apiKey"`
-	EmbedModel   string  `json:"embedModel"`
-	EmbedBaseURL string  `json:"embedBaseUrl"`
-	EmbedAPIKey  *string `json:"embedApiKey"`
-	EmbedDim     int     `json:"embedDim"`
+	Provider      string  `json:"provider"`
+	BaseURL       string  `json:"baseUrl"`
+	Model         string  `json:"model"`
+	APIKey        *string `json:"apiKey"`
+	EmbedModel    string  `json:"embedModel"`
+	EmbedBaseURL  string  `json:"embedBaseUrl"`
+	EmbedAPIKey   *string `json:"embedApiKey"`
+	EmbedDim      int     `json:"embedDim"`
+	RerankModel   string  `json:"rerankModel"`
+	RerankBaseURL string  `json:"rerankBaseUrl"`
+	RerankAPIKey  *string `json:"rerankApiKey"`
 }
 
 // Resolve 把输入和已有配置合并成完整配置并检查（不保存），供保存和“测试连接”共用。
@@ -225,20 +234,26 @@ func (s *Service) Resolve(in ModelInput, fallback Model) (Model, error) {
 		cur = &fallback
 	}
 	m := Model{
-		Provider:     strings.TrimSpace(in.Provider),
-		BaseURL:      strings.TrimRight(strings.TrimSpace(in.BaseURL), "/"),
-		Model:        strings.TrimSpace(in.Model),
-		EmbedModel:   strings.TrimSpace(in.EmbedModel),
-		EmbedBaseURL: strings.TrimRight(strings.TrimSpace(in.EmbedBaseURL), "/"),
-		EmbedDim:     in.EmbedDim,
-		APIKey:       cur.APIKey,
-		EmbedAPIKey:  cur.EmbedAPIKey,
+		Provider:      strings.TrimSpace(in.Provider),
+		BaseURL:       strings.TrimRight(strings.TrimSpace(in.BaseURL), "/"),
+		Model:         strings.TrimSpace(in.Model),
+		EmbedModel:    strings.TrimSpace(in.EmbedModel),
+		EmbedBaseURL:  strings.TrimRight(strings.TrimSpace(in.EmbedBaseURL), "/"),
+		EmbedDim:      in.EmbedDim,
+		APIKey:        cur.APIKey,
+		EmbedAPIKey:   cur.EmbedAPIKey,
+		RerankModel:   strings.TrimSpace(in.RerankModel),
+		RerankBaseURL: strings.TrimRight(strings.TrimSpace(in.RerankBaseURL), "/"),
+		RerankAPIKey:  cur.RerankAPIKey,
 	}
 	if in.APIKey != nil {
 		m.APIKey = strings.TrimSpace(*in.APIKey)
 	}
 	if in.EmbedAPIKey != nil {
 		m.EmbedAPIKey = strings.TrimSpace(*in.EmbedAPIKey)
+	}
+	if in.RerankAPIKey != nil {
+		m.RerankAPIKey = strings.TrimSpace(*in.RerankAPIKey)
 	}
 	def, ok := Providers[m.Provider]
 	if !ok {
@@ -274,6 +289,13 @@ func (s *Service) Resolve(in ModelInput, fallback Model) (Model, error) {
 			return m, invalid("向量维度应在 1 到 8192 之间")
 		}
 	}
+	if m.RerankModel == "" {
+		m.RerankBaseURL, m.RerankAPIKey = "", ""
+	} else if m.RerankBaseURL != "" {
+		if err := checkURL(m.RerankBaseURL); err != nil {
+			return m, invalid("重排接口地址: %v", err)
+		}
+	}
 	return m, nil
 }
 
@@ -286,6 +308,9 @@ func (s *Service) SaveModel(ctx context.Context, m Model, by string) error {
 		return err
 	}
 	if rec.EmbedAPIKeySealed, err = s.box.Seal("model.embedApiKey", m.EmbedAPIKey); err != nil {
+		return err
+	}
+	if rec.RerankAPIKeySealed, err = s.box.Seal("model.rerankApiKey", m.RerankAPIKey); err != nil {
 		return err
 	}
 	s.mu.Lock()

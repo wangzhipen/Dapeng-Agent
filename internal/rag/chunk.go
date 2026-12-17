@@ -2,19 +2,116 @@
 package rag
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/wangzhipen/Dapeng-Agent/internal/textutil"
 )
 
-// ChunkOptions 控制切分粒度。
+// 切分策略。
+const (
+	// StrategyHeading 按 Markdown 标题分节，节内按段落累积，块前带标题路径（默认）。
+	StrategyHeading = "heading"
+	// StrategySentence 不看标题，把整篇按句子累积到上限。
+	StrategySentence = "sentence"
+	// StrategyFixed 按固定字符数滑动窗口切分，不考虑句子和段落边界（对照组）。
+	StrategyFixed = "fixed"
+)
+
+// Strategies 是全部可选的切分策略。
+var Strategies = []string{StrategyHeading, StrategySentence, StrategyFixed}
+
+// ChunkOptions 控制切分方式和粒度。
 type ChunkOptions struct {
-	MaxRunes int // 每块最大字符数
-	Overlap  int // 相邻块重叠字符数，避免答案正好被切断
+	Strategy string `json:"strategy"`
+	MaxRunes int    `json:"maxRunes"` // 每块最大字符数
+	Overlap  int    `json:"overlap"`  // 相邻块重叠字符数，避免答案正好被切断
 }
 
 // DefaultChunkOptions 是适合中文制度类文档的默认值。
-var DefaultChunkOptions = ChunkOptions{MaxRunes: 360, Overlap: 60}
+var DefaultChunkOptions = ChunkOptions{Strategy: StrategyHeading, MaxRunes: 360, Overlap: 60}
+
+// Normalize 补全默认值并校验。
+func (o ChunkOptions) Normalize() (ChunkOptions, error) {
+	if o.Strategy == "" {
+		o.Strategy = StrategyHeading
+	}
+	if o.MaxRunes == 0 {
+		o.MaxRunes = DefaultChunkOptions.MaxRunes
+	}
+	switch o.Strategy {
+	case StrategyHeading, StrategySentence, StrategyFixed:
+	default:
+		return o, fmt.Errorf("未知的切分策略 %q（可选 heading / sentence / fixed）", o.Strategy)
+	}
+	if o.MaxRunes < 50 || o.MaxRunes > 4000 {
+		return o, fmt.Errorf("每块字符数需在 50 到 4000 之间")
+	}
+	if o.Overlap < 0 || o.Overlap >= o.MaxRunes/2 {
+		return o, fmt.Errorf("重叠字符数需在 0 到每块字符数的一半之间")
+	}
+	return o, nil
+}
+
+// String 用于展示，例如 heading/360/60。
+func (o ChunkOptions) String() string {
+	return fmt.Sprintf("%s/%d/%d", o.Strategy, o.MaxRunes, o.Overlap)
+}
+
+// Chunk 按 o.Strategy 切分文本。
+func (o ChunkOptions) Chunk(text string) []Piece {
+	o, err := o.Normalize()
+	if err != nil {
+		o = DefaultChunkOptions
+	}
+	switch o.Strategy {
+	case StrategyFixed:
+		return splitFixed(text, o)
+	case StrategySentence:
+		return splitSentences(text, o)
+	default:
+		return Split(text, o)
+	}
+}
+
+// splitFixed 每 MaxRunes 个字符一块，步长 MaxRunes-Overlap（标题只去掉 # 标记，当作普通文字）。
+func splitFixed(text string, o ChunkOptions) []Piece {
+	r := []rune(strings.TrimSpace(stripHeadings(text)))
+	step := o.MaxRunes - o.Overlap
+	var out []Piece
+	for start := 0; start < len(r); start += step {
+		end := min(start+o.MaxRunes, len(r))
+		if t := strings.TrimSpace(string(r[start:end])); t != "" {
+			out = append(out, Piece{Text: t})
+		}
+		if end == len(r) {
+			break
+		}
+	}
+	return out
+}
+
+// stripHeadings 去掉 Markdown 标题的 # 标记，保留标题文字。
+func stripHeadings(text string) string {
+	var lines []string
+	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		trim := strings.TrimSpace(line)
+		if headingLevel(trim) > 0 {
+			trim = strings.TrimSpace(strings.TrimLeft(trim, "#"))
+		}
+		lines = append(lines, trim)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// splitSentences 去掉标题标记后，把整篇当成一节按段落和句子累积。
+func splitSentences(text string, o ChunkOptions) []Piece {
+	pieces := Split(stripHeadings(text), o)
+	for i := range pieces {
+		pieces[i].Heading = ""
+	}
+	return pieces
+}
 
 // Piece 是切分出的一段文本，Heading 是它所在的标题路径（如“报销制度 > 差旅标准”）。
 type Piece struct {

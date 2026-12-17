@@ -1,0 +1,88 @@
+# 检索评测集：只评检索（不调模型），用来对比检索方式、重排和切分策略。
+# sources 是应该命中的文档，evidence 是应该出现在检索片段里的原文（比文档级更细）。
+# 问法刻意口语化、换说法，覆盖“关键词对不上”和“同一文档不同段落”的情况。
+# 运行：go run ./cmd/dapeng-agent retrieval -set retrieval -chunking
+- id: r-hotel-sh
+  question: 去上海出差酒店一晚最多能报多少
+  expect: {sources: [finance/expense-policy.md], evidence: ["一线城市（北京、上海、广州、深圳）住宿费每晚不超过 500 元"]}
+- id: r-hotel-capital
+  question: 去成都这种省会城市住宿标准是多少
+  expect: {sources: [finance/expense-policy.md], evidence: ["省会城市及计划单列市住宿费每晚不超过 400 元"]}
+- id: r-hotel-over
+  question: 会议指定的酒店超标了怎么办
+  expect: {sources: [finance/expense-policy.md], evidence: ["如因会议指定酒店超标"]}
+- id: r-meal
+  question: 出差吃饭要不要开发票
+  expect: {sources: [finance/expense-policy.md], evidence: ["不需要提供餐饮发票"]}
+- id: r-train
+  question: 高铁能坐一等座吗
+  expect: {sources: [finance/expense-policy.md], evidence: ["火车票可报销二等座"]}
+- id: r-invoice-title
+  question: 发票抬头写错了会怎样
+  expect: {sources: [finance/expense-policy.md], evidence: ["抬头错误的发票会被财务退回"]}
+- id: r-e-invoice
+  question: 电子发票可以截图上传吗
+  expect: {sources: [finance/expense-policy.md], evidence: ["不接受截图"]}
+- id: r-deadline
+  question: 两个月前的车票还能报吗
+  expect: {sources: [finance/expense-policy.md], evidence: ["超过 30 天需部门负责人特批"]}
+- id: r-pay-time
+  question: 报销审批完多久钱能到账
+  expect: {sources: [finance/expense-policy.md], evidence: ["5 个工作日内打款到工资卡"]}
+- id: r-annual-12
+  question: 我工作了 12 年，一年能休几天带薪假
+  expect: {sources: [hr/leave-policy.md], evidence: ["满 10 年不满 20 年的，每年 10 天"]}
+- id: r-annual-carry
+  question: 今年没休完的年假明年还能用吗
+  expect: {sources: [hr/leave-policy.md], evidence: ["最多可顺延到次年 3 月 31 日"]}
+- id: r-sick
+  question: 请病假四天要找谁备案
+  expect: {sources: [hr/leave-policy.md], evidence: ["3 天以上需人事部（孙丽）备案"]}
+- id: r-personal-leave
+  question: 事假扣钱吗
+  expect: {sources: [hr/leave-policy.md], evidence: ["事假按天扣除当日工资"]}
+- id: r-clock
+  question: 早上最晚几点到公司不算迟到
+  expect: {sources: [hr/leave-policy.md], evidence: ["弹性上班窗口为 8:30–10:00"]}
+- id: r-forgot-punch
+  question: 忘记打卡一个月能补几次
+  expect: {sources: [hr/leave-policy.md], evidence: ["忘记打卡每月可补卡 3 次"]}
+- id: r-vpn-lock
+  question: VPN 密码老是输错被锁了要等多久
+  expect: {sources: [it/vpn-guide.md], evidence: ["连续输错 5 次账号会被锁定 30 分钟"]}
+- id: r-vpn-otp
+  question: 手机令牌的验证码总是不对
+  expect: {sources: [it/vpn-guide.md], evidence: ["手机时间不准会导致口令错误"]}
+- id: r-vpn-slow
+  question: 连着公司 VPN 刷网页很卡
+  expect: {sources: [it/vpn-guide.md], evidence: ["访问外网时请断开 VPN"]}
+- id: r-pwd-length
+  question: 新密码要设多长
+  expect: {sources: [it/account-security.md], evidence: ["域账号密码长度至少 12 位"]}
+- id: r-phish
+  question: 收到一封让我点链接改密码的邮件怎么办
+  expect: {sources: [it/account-security.md], evidence: ["直接转发给安全邮箱"]}
+- id: r-disk-80
+  question: 硬盘用了九成多会报什么级别的告警
+  expect: {sources: [ops/runbook-disk.md], evidence: ["超过 90% 触发 critical 告警"]}
+- id: r-disk-db
+  question: 数据库服务器磁盘满了能删数据目录吗
+  expect: {sources: [ops/runbook-disk.md], evidence: ["不要清理数据目录"]}
+- id: r-disk-expand
+  question: 云盘要加容量走什么流程
+  expect: {sources: [ops/runbook-disk.md], evidence: ["由运维值班（周敏）审批"]}
+- id: r-release-window
+  question: 平时什么时候可以上线
+  expect: {sources: [ops/release-process.md], evidence: ["每周二和周四 20:00–22:00"]}
+- id: r-rollback
+  question: 上线后错误率涨了要不要回退
+  expect: {sources: [ops/release-process.md], evidence: ["错误率超过 1% 或延迟翻倍时立即回滚"]}
+- id: r-unpaid
+  question: 下了单一直没付钱会怎样
+  expect: {sources: [product/order-faq.md], evidence: ["30 分钟内未付款，订单会自动取消"]}
+- id: r-return
+  question: 买的东西不想要了几天内能退
+  expect: {sources: [product/order-faq.md], evidence: ["签收后 7 天内可无理由退货"]}
+- id: r-refund
+  question: 退货以后钱什么时候退回来
+  expect: {sources: [product/order-faq.md], evidence: ["验收退货后 3 个工作日内原路退回"]}

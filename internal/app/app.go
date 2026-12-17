@@ -32,21 +32,25 @@ import (
 
 // Config 来自环境变量；密钥只从环境变量读取，不写进仓库。
 type Config struct {
-	Addr        string
-	PublicURL   string // 本服务对外地址，连接器里用 ${SELF_URL} 引用内置模拟系统
-	ConfigDir   string
-	DataDir     string
-	AuthToken   string
-	HookToken   string
-	Timezone    string
-	LLMMode     string // auto | mock | openai
-	LLMBaseURL  string
-	LLMAPIKey   string
-	LLMModel    string
-	EmbedBase   string
-	EmbedKey    string
-	EmbedModel  string
-	EmbedDim    int
+	Addr       string
+	PublicURL  string // 本服务对外地址，连接器里用 ${SELF_URL} 引用内置模拟系统
+	ConfigDir  string
+	DataDir    string
+	AuthToken  string
+	HookToken  string
+	Timezone   string
+	LLMMode    string // auto | mock | openai
+	LLMBaseURL string
+	LLMAPIKey  string
+	LLMModel   string
+	EmbedBase  string
+	EmbedKey   string
+	EmbedModel string
+	EmbedDim   int
+	// 重排服务（可选），为空表示不启用 api 重排
+	RerankModel string
+	RerankBase  string
+	RerankKey   string
 	DatabaseURL string
 	BizDBURL    string
 	MockBiz     bool
@@ -96,6 +100,9 @@ func FromEnv() Config {
 	c.EmbedBase = env("EMBED_BASE_URL", c.LLMBaseURL)
 	c.EmbedKey = env("EMBED_API_KEY", c.LLMAPIKey)
 	c.EmbedDim, _ = strconv.Atoi(env("EMBED_DIM", "1536"))
+	c.RerankModel = env("RERANK_MODEL", "")
+	c.RerankBase = env("RERANK_BASE_URL", "")
+	c.RerankKey = env("RERANK_API_KEY", "")
 	if ms, err := strconv.Atoi(env("MOCK_DELAY_MS", "15")); err == nil {
 		c.MockDelay = time.Duration(ms) * time.Millisecond
 	}
@@ -315,6 +322,9 @@ func (a *App) Runtime(ctx context.Context, ws string) (*Runtime, error) {
 		return nil, err
 	}
 	rt.KB.Namespace = ws
+	if err := rt.KB.Attach(ctx, store.Of(a.Store, "kb_source", ws), store.Of(a.Store, "kb_config", ws), a.Reranker); err != nil {
+		return nil, fmt.Errorf("读取知识库检索配置: %w", err)
+	}
 	if rt.Prompts, err = prompt.Load(a.Path("prompts"), store.Of(a.Store, "prompt", ws)); err != nil {
 		return nil, err
 	}
@@ -368,12 +378,20 @@ func (a *App) DeleteWorkspace(ctx context.Context, ws string) error {
 // SeedKnowledge 在默认空间知识库为空时导入 knowledge/ 下的示例文档。
 func (a *App) SeedKnowledge(ctx context.Context) error {
 	docs, err := a.KB.Documents(ctx)
-	if err != nil || len(docs) > 0 {
+	if err != nil {
 		return err
 	}
 	dir := a.Path("knowledge")
 	if _, err := os.Stat(dir); err != nil {
 		return nil
+	}
+	if len(docs) > 0 {
+		// 早期版本导入的示例文档没有保存原文，补上后才能重建索引
+		n, err := a.KB.BackfillDir(ctx, dir)
+		if n > 0 {
+			slog.Info("已补存示例文档原文", "documents", n)
+		}
+		return err
 	}
 	imported, err := a.KB.IngestDir(ctx, dir)
 	if err == nil {
