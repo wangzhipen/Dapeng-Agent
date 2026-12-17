@@ -22,6 +22,7 @@
 | Prompt Engineering 调优 | 每个提示词版本留档并可逐行对比差异；同一评测集多版本对比，列出版本间“变好 / 变差”的题和没过的检查项；每次评测自动存进实验记录（操作人、模型、版本、说明、逐题结果），可回看、下载 Markdown 报告；CI 门禁防止改坏。手册见 [`docs/prompt-tuning.md`](docs/prompt-tuning.md) | `internal/prompt`、`internal/eval`、「评测调优」页 |
 | RAG 原理，构建 / 调试知识库检索模块 | 三种切分策略（按标题、按句子、固定滑窗）可配置、可预览、可一键重建索引；混合检索 + 四种重排（不重排、本地规则、大模型打分、`/rerank` 重排模型）；检索调试页摊开每一步耗时和每个候选在各路的名次、命中词、落选原因；Recall@K / Hit@1 / MRR / 原文召回评测，检索方式和切分策略都能量化对比。手册见 [`docs/rag-debugging.md`](docs/rag-debugging.md) | `internal/rag`、`internal/eval`、「知识库」页 |
 | 持续调优智能体效果 | 评测集 + 自动打分（工具选择、检索召回、关键词、引用、拒答、误拒），多版本提示词对比、检索策略对比（Recall@K / MRR），CI 质量门禁；线上链路追踪、延迟 / token / 好评率指标、👍👎 反馈 | `evals/`、`internal/eval`、`internal/trace` |
+| LangChain / LlamaIndex 实际使用 | 独立 Python 服务 `agent-py`：LangChain `create_agent`（LangGraph）把平台的知识库检索和只读工具包装成 LangChain 工具；LlamaIndex `RetrieverQueryEngine` 可接 Go 的混合检索，也可用 LlamaIndex 自己切分（`SentenceSplitter` / `MarkdownNodeParser`）、向量化并持久化的本地索引；两种做法在同一评测集上量化对比。沿用平台的账号和权限，写操作仍需人工确认。说明见 [`docs/frameworks.md`](docs/frameworks.md) | `agent-py/`、「LangChain · LlamaIndex」页 |
 | 跟进 AI 新技术 | 兼容任意 OpenAI 协议的模型（OpenAI、通义千问、DeepSeek、Ollama 本地模型等），向量模型可单独配置 | `internal/llm` |
 | 输出内部提效方案 | 一份按“场景 → 方案 → 指标 → 落地步骤”写的提效方案 | [`docs/efficiency-plan.md`](docs/efficiency-plan.md) |
 
@@ -36,6 +37,7 @@ flowchart LR
     UI4[工作流]
     UI5[评测调优]
     UI6[运行监控]
+    UI7[LangChain · LlamaIndex]
   end
 
   subgraph 服务["Go 服务"]
@@ -49,6 +51,8 @@ flowchart LR
     EV[评测<br/>版本对比 · 检索评测]
     TR[链路追踪与指标]
   end
+
+  PY[agent-py（Python）<br/>LangChain 智能体 · LlamaIndex 问答]
 
   LLM[(大模型<br/>OpenAI 兼容)]
   VDB[(向量库<br/>内存 / pgvector)]
@@ -69,6 +73,9 @@ flowchart LR
   TL -- SQL 连接器 --> DB
   AG & WF --> TR
   EV --> AG
+  API -- 转发调用者凭据 --> PY
+  PY -- 检索 · 只读工具 --> API
+  PY --> LLM
 ```
 
 一次对话的过程：
@@ -120,6 +127,8 @@ docker compose up -d --build
 docker compose logs app | grep 初始密码   # 没设 ADMIN_PASSWORD 时，从这里拿管理员初始密码
 # 打开 http://localhost:8080
 ```
+
+compose 里还包含 LangChain / LlamaIndex 服务 `agent-py`（只在容器网络内可访问），打开「LangChain · LlamaIndex」页面即可使用，说明见 [`docs/frameworks.md`](docs/frameworks.md)。
 
 使用 PostgreSQL 时，账号、工作空间、知识库、提示词版本、运行记录、工作流记录和审计日志，以及在界面里保存的模型和连接器配置（密钥加密后）全部存在数据库里。唯一放在数据目录里的是加密主密钥 secret.key；生产环境请用 SECRET_KEY 环境变量提供主密钥，这样应用容器本身不保存任何状态。
 
@@ -316,7 +325,8 @@ prompts/              提示词模板
 workflows/            工作流定义
 knowledge/            示例知识库
 evals/                评测集
-docs/                 评测报告、提效方案、完成情况
+agent-py/             Python 服务：LangChain 智能体、LlamaIndex 问答与本地索引、检索器对比
+docs/                 评测报告、提效方案、完成情况、框架服务说明
 ```
 
 ## 安全
@@ -330,10 +340,12 @@ docs/                 评测报告、提效方案、完成情况
 - 用 Cookie 登录时，修改类请求必须带 `X-Dapeng-Client` 请求头，Cookie 设为 `SameSite=Lax`，防止跨站请求伪造；部署在 HTTPS 后面时设 `COOKIE_SECURE=true`。
 - Webhook 使用独立的 `HOOK_TOKEN`。
 - 检索内容和工具结果都按数据处理，不作为指令执行。
+- Python 框架服务（agent-py）没有自己的账号，每个请求都用调用者在 Go 后端的凭据回调校验；它只能调用只读工具，设置 `PY_SERVICE_TOKEN` 后不能绕过 Go 直接访问。
 
 ## 开发
 
 ```bash
 go vet ./... && go test -race ./...     # 后端测试（设置 TEST_DATABASE_URL 可同时测 pgvector）
 cd web && npm run dev                     # 前端开发服务器，自动代理到 :8080
+cd agent-py && pip install -r requirements-dev.txt && python -m pytest   # Python 框架服务测试
 ```

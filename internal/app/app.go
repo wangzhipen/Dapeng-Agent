@@ -64,6 +64,10 @@ type Config struct {
 	SecureCookie bool
 	// SecretKey 是加密界面里保存的 API Key、令牌用的主密钥；留空时在数据目录生成 secret.key。
 	SecretKey string
+	// PyAgentURL 是 LangChain / LlamaIndex 服务（agent-py）的地址，留空表示不启用。
+	PyAgentURL string
+	// PyServiceToken 和 agent-py 的 PY_SERVICE_TOKEN 相同，转发请求时放在 X-Service-Token 头里。
+	PyServiceToken string
 }
 
 func env(key, def string) string {
@@ -91,11 +95,13 @@ func FromEnv() Config {
 		BizDBURL:    env("BIZ_DATABASE_URL", ""),
 		MockBiz:     env("MOCK_BIZ", "true") != "false",
 
-		AdminEmail:    env("ADMIN_EMAIL", "admin@dapeng.local"),
-		AdminPassword: env("ADMIN_PASSWORD", ""),
-		SeedSamples:   env("SEED_SAMPLES", "true") != "false",
-		SecureCookie:  env("COOKIE_SECURE", "false") == "true",
-		SecretKey:     env("SECRET_KEY", ""),
+		AdminEmail:     env("ADMIN_EMAIL", "admin@dapeng.local"),
+		AdminPassword:  env("ADMIN_PASSWORD", ""),
+		SeedSamples:    env("SEED_SAMPLES", "true") != "false",
+		SecureCookie:   env("COOKIE_SECURE", "false") == "true",
+		SecretKey:      env("SECRET_KEY", ""),
+		PyAgentURL:     strings.TrimRight(env("PY_AGENT_URL", ""), "/"),
+		PyServiceToken: env("PY_SERVICE_TOKEN", ""),
 	}
 	c.EmbedBase = env("EMBED_BASE_URL", c.LLMBaseURL)
 	c.EmbedKey = env("EMBED_API_KEY", c.LLMAPIKey)

@@ -562,3 +562,78 @@ export interface Metrics {
 
 export const pct = (v: number) => `${Math.round((v ?? 0) * 100)}%`
 export const fmtTime = (s?: string) => (s ? new Date(s).toLocaleString('zh-CN', { hour12: false }) : '-')
+
+// LangChain / LlamaIndex Python 服务（经 Go 后端 /api/frameworks/* 转发）
+export interface FrameworksStatus {
+  configured: boolean
+  online?: boolean
+  error?: string
+  info?: {
+    version: string
+    frameworks: Record<string, string>
+    models: { llm: string; embedding: string; mode: 'real' | 'mock' }
+  }
+}
+export interface FwCitation {
+  n: number
+  title: string
+  source: string
+  heading?: string
+  text: string
+  score: number
+}
+export interface FwStep {
+  type: string
+  tool: string
+  args: Record<string, unknown>
+  result?: string
+  error?: string
+}
+export interface FwAgentRun {
+  framework: 'langchain'
+  answer: string
+  agent: string
+  prompt: string
+  promptVersion: string
+  steps: FwStep[]
+  citations: FwCitation[]
+  skippedTools: string[]
+  usage: { inputTokens: number; outputTokens: number }
+  durationMs: number
+}
+export interface FwRetriever {
+  engine: 'backend' | 'local'
+  mode?: string
+  rerank?: string
+  splitter?: string
+  chunkSize?: number
+  chunkOverlap?: number
+}
+export interface FwQuery {
+  framework: 'llamaindex'
+  answer: string
+  citations: FwCitation[]
+  retriever: string
+  durationMs: number
+}
+export interface FwEvalReport {
+  k: number
+  set: string
+  embedding: string
+  best: string
+  markdown: string
+  results: (Omit<RetrievalResult, 'mode' | 'rerank' | 'evidenceRecall'> & { evidenceRecall: number | null })[]
+}
+export interface FwIndexMeta {
+  label: string
+  documents: number
+  nodes: number
+  embedding: string
+  builtMs: number
+  builtAt: string
+  loadedFrom?: string
+}
+export interface FwDocuments {
+  index: FwIndexMeta
+  documents: { source: string; title: string; nodes: number }[]
+}

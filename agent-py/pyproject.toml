@@ -1,0 +1,35 @@
+[project]
+name = "dapeng-agent-py"
+version = "0.4.0"
+description = "Dapeng-Agent 的 LangChain 智能体与 LlamaIndex 检索问答服务"
+requires-python = ">=3.11"
+dependencies = [
+  "langchain>=1.7,<2",
+  "langchain-core>=1.9,<2",
+  "langchain-openai>=1.8,<2",
+  "langgraph>=1.3,<2",
+  "llama-index-core>=0.14.26,<0.15",
+  "llama-index-llms-openai-like>=0.9,<0.10",
+  "llama-index-embeddings-openai-like>=0.5,<0.6",
+  "fastapi>=0.168",
+  "uvicorn>=0.58",
+  "httpx>=0.29",
+  "pydantic>=2.14",
+  "PyYAML>=6",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=9"]
+
+[project.scripts]
+dapeng-py = "dapeng_py.__main__:main"
+
+[build-system]
+requires = ["setuptools>=70"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["dapeng_py"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

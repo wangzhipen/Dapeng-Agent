@@ -6,6 +6,7 @@ import KnowledgePage from './pages/Knowledge'
 import PromptsPage from './pages/Prompts'
 import WorkflowsPage from './pages/Workflows'
 import EvalPage from './pages/Eval'
+import FrameworksPage from './pages/Frameworks'
 import ObservePage from './pages/Observe'
 import MembersPage from './pages/Members'
 import AuditPage from './pages/Audit'
@@ -27,6 +28,7 @@ const PAGES: PageDef[] = [
   { id: 'prompts', name: '提示词', desc: '模板 · 版本管理' },
   { id: 'workflows', name: '工作流', desc: '编排 · 审批 · 定时' },
   { id: 'eval', name: '评测调优', desc: '版本对比 · 检索评测' },
+  { id: 'frameworks', name: 'LangChain · LlamaIndex', desc: '框架智能体 · 检索器对比' },
   { id: 'observe', name: '运行监控', desc: '链路追踪 · 指标' },
   { id: 'members', name: '成员', desc: '角色 · 权限' },
   { id: 'audit', name: '审计日志', desc: '谁在何时做了什么', min: 'admin' },
@@ -214,6 +216,7 @@ function Shell({ me, reload }: { me: Me; reload: () => void }) {
           {active === 'prompts' && <PromptsPage />}
           {active === 'workflows' && <WorkflowsPage />}
           {active === 'eval' && <EvalPage />}
+          {active === 'frameworks' && <FrameworksPage />}
           {active === 'observe' && <ObservePage />}
           {active === 'members' && <MembersPage />}
           {active === 'audit' && <AuditPage />}

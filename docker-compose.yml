@@ -22,6 +22,9 @@ services:
     environment:
       DATABASE_URL: postgres://dapeng:${POSTGRES_PASSWORD:-dapeng}@db:5432/dapeng?sslmode=disable
       PUBLIC_URL: http://127.0.0.1:8080
+      # LangChain / LlamaIndex 服务，只在容器网络内可访问
+      PY_AGENT_URL: http://agent-py:8090
+      PY_SERVICE_TOKEN: ${PY_SERVICE_TOKEN:-}
     ports:
       - "127.0.0.1:8080:8080"
     volumes:
@@ -30,6 +33,23 @@ services:
       db:
         condition: service_healthy
 
+  agent-py:
+    build:
+      context: .
+      dockerfile: agent-py/Dockerfile
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # 回调 Go 后端校验调用者身份、检索知识库、调用只读工具
+      DAPENG_URL: http://app:8080
+      PY_SERVICE_TOKEN: ${PY_SERVICE_TOKEN:-}
+    volumes:
+      - pyindex:/app/data
+    depends_on:
+      - app
+
 volumes:
   pgdata:
   appdata:
+  pyindex:

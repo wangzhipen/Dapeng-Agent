@@ -122,6 +122,7 @@ func (s *Server) Handler() http.Handler {
 	ws("GET /api/info", v, s.info)
 	ws("GET /api/agents", v, func(w http.ResponseWriter, r *http.Request, c *call) { writeJSON(w, 200, c.RT.Agent.ListProfiles()) })
 	ws("GET /api/tools", v, func(w http.ResponseWriter, r *http.Request, c *call) { writeJSON(w, 200, c.RT.Tools.List()) })
+	ws("POST /api/tools/{name}/call", v, s.callTool)
 	ws("POST /api/chat", v, s.chat)
 	ws("POST /api/runs/{id}/confirm", m, s.confirm)
 	ws("POST /api/runs/{id}/feedback", v, s.feedback)
@@ -153,6 +154,11 @@ func (s *Server) Handler() http.Handler {
 	ws("POST /api/workflow-runs/{id}/approve", m, s.workflowApprove)
 	ws("GET /api/automation/jobs", v, s.jobs)
 	mux.HandleFunc("POST /api/hooks/{id}", s.hook) // Webhook 用独立的 HOOK_TOKEN
+
+	// LangChain / LlamaIndex 服务（agent-py）
+	ws("GET /api/frameworks/status", v, s.frameworksStatus)
+	ws("POST /api/frameworks/{op}", v, s.frameworksProxy)
+	ws("GET /api/frameworks/{op}", v, s.frameworksProxy)
 
 	// 评测和观测
 	ws("GET /api/eval/cases", v, s.evalCases)

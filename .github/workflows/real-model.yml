@@ -141,6 +141,63 @@ jobs:
             echo "</details>"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # LangChain / LlamaIndex 服务接真实模型：经 Go 后端转发，跑几道典型问题，把回答和工具调用写进摘要。
+      - uses: actions/setup-python@v5
+        if: env.HAS_KEY == 'true'
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: agent-py/requirements.txt
+      - name: LangChain / LlamaIndex 接真实模型
+        if: env.HAS_KEY == 'true'
+        env:
+          LLM_MODE: openai
+          LLM_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          EMBED_MODEL: ${{ secrets.OPENAI_EMBED_MODEL || 'local-hash' }}
+          EMBED_DIM: ${{ secrets.OPENAI_EMBED_DIM || '512' }}
+          AUTH_TOKEN: ci-only-token
+          PY_SERVICE_TOKEN: ci-only-service-token
+        run: |
+          pip install -q -r agent-py/requirements.txt
+          go build -o dapeng-agent ./cmd/dapeng-agent
+          DATA_DIR="$RUNNER_TEMP/go" ADDR=127.0.0.1:8080 PY_AGENT_URL=http://127.0.0.1:8090 ./dapeng-agent serve > "$RUNNER_TEMP/go.log" 2>&1 &
+          (cd agent-py && DAPENG_URL=http://127.0.0.1:8080 INDEX_DIR="$RUNNER_TEMP/idx" KNOWLEDGE_DIR=../knowledge EVALS_DIR=../evals \
+            python -m dapeng_py serve > "$RUNNER_TEMP/py.log" 2>&1 &)
+          for i in $(seq 60); do
+            curl -sf http://127.0.0.1:8080/healthz >/dev/null && curl -sf http://127.0.0.1:8090/healthz >/dev/null && break
+            sleep 1
+          done
+          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import json, urllib.request
+
+          def post(path, body):
+              req = urllib.request.Request("http://127.0.0.1:8080" + path, data=json.dumps(body).encode(),
+                                           headers={"Authorization": "Bearer ci-only-token", "Content-Type": "application/json"})
+              with urllib.request.urlopen(req, timeout=180) as r:
+                  return json.load(r)
+
+          def one_line(t, n=160):
+              t = " ".join(t.split())
+              return t if len(t) <= n else t[:n] + "…"
+
+          print("## LangChain / LlamaIndex（真实模型）\n")
+          print("| 框架 | 问题 | 工具 / 检索器 | 引用 | 回答 |\n|---|---|---|---|---|")
+          bad = 0
+          for q in ["出差去上海住酒店一晚最多能报多少？", "帮我查一下工单 T-1003 的进度", "公司的股票期权怎么行权？"]:
+              r = post("/api/frameworks/agent", {"question": q})
+              tools = "、".join(s["tool"] for s in r["steps"]) or "无"
+              print(f"| LangChain | {q} | {tools} | {len(r['citations'])} | {one_line(r['answer'])} |")
+              bad += not r["answer"].strip()
+          for q, cfg in [("VPN 连不上怎么办？", {"engine": "backend"}), ("VPN 连不上怎么办？", {"engine": "local", "splitter": "markdown"})]:
+              r = post("/api/frameworks/query", {"question": q, **cfg})
+              print(f"| LlamaIndex | {q} | {r['retriever']} | {len(r['citations'])} | {one_line(r['answer'])} |")
+              bad += not r["answer"].strip()
+          raise SystemExit(1 if bad else 0)
+          PY
+      - name: 出错时打印服务日志（不含密钥）
+        if: failure() && env.HAS_KEY == 'true'
+        run: tail -n 50 "$RUNNER_TEMP/go.log" "$RUNNER_TEMP/py.log" || true
+
       - uses: actions/upload-artifact@v4
         if: always() && env.HAS_KEY == 'true'
         with:
