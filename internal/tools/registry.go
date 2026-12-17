@@ -75,6 +75,19 @@ func (r *Registry) Register(t *Tool) error {
 	return nil
 }
 
+// Include 把另一个注册表里的工具全部加进来（共享同一个工具对象），重名的跳过。
+func (r *Registry) Include(o *Registry) {
+	o.mu.RLock()
+	defer o.mu.RUnlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for name, t := range o.tools {
+		if _, dup := r.tools[name]; !dup {
+			r.tools[name] = t
+		}
+	}
+}
+
 // Get 返回工具。
 func (r *Registry) Get(name string) (*Tool, bool) {
 	r.mu.RLock()

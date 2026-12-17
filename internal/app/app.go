@@ -12,14 +12,18 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/wangzhipen/Dapeng-Agent/internal/agent"
+	"github.com/wangzhipen/Dapeng-Agent/internal/audit"
+	"github.com/wangzhipen/Dapeng-Agent/internal/auth"
 	"github.com/wangzhipen/Dapeng-Agent/internal/automation"
 	"github.com/wangzhipen/Dapeng-Agent/internal/bizmock"
 	"github.com/wangzhipen/Dapeng-Agent/internal/llm"
 	"github.com/wangzhipen/Dapeng-Agent/internal/prompt"
 	"github.com/wangzhipen/Dapeng-Agent/internal/rag"
+	"github.com/wangzhipen/Dapeng-Agent/internal/store"
 	"github.com/wangzhipen/Dapeng-Agent/internal/tools"
 	"github.com/wangzhipen/Dapeng-Agent/internal/trace"
 	"github.com/wangzhipen/Dapeng-Agent/internal/workflow"
@@ -46,6 +50,13 @@ type Config struct {
 	BizDBURL    string
 	MockBiz     bool
 	MockDelay   time.Duration
+	// AdminEmail / AdminPassword 用于首次启动创建管理员；密码留空时随机生成并打印一次。
+	AdminEmail    string
+	AdminPassword string
+	// SeedSamples 为 true 时，默认空间的知识库为空就导入 knowledge/ 下的示例文档。
+	SeedSamples bool
+	// SecureCookie 为 true 时登录 Cookie 只走 HTTPS（生产环境放在 HTTPS 反向代理后面时打开）。
+	SecureCookie bool
 }
 
 func env(key, def string) string {
@@ -72,6 +83,11 @@ func FromEnv() Config {
 		DatabaseURL: env("DATABASE_URL", ""),
 		BizDBURL:    env("BIZ_DATABASE_URL", ""),
 		MockBiz:     env("MOCK_BIZ", "true") != "false",
+
+		AdminEmail:    env("ADMIN_EMAIL", "admin@dapeng.local"),
+		AdminPassword: env("ADMIN_PASSWORD", ""),
+		SeedSamples:   env("SEED_SAMPLES", "true") != "false",
+		SecureCookie:  env("COOKIE_SECURE", "false") == "true",
 	}
 	c.EmbedBase = env("EMBED_BASE_URL", c.LLMBaseURL)
 	c.EmbedKey = env("EMBED_API_KEY", c.LLMAPIKey)
@@ -114,22 +130,48 @@ func (c Config) UseMock() bool {
 	return true
 }
 
+// Runtime 是一个工作空间的运行环境：知识库、提示词版本、运行记录、智能体和工作流引擎都是独立的。
+type Runtime struct {
+	WS        string
+	KB        *rag.KB
+	Tools     *tools.Registry
+	Prompts   *prompt.Store
+	Traces    *trace.Store
+	Agent     *agent.Agent
+	Workflows *workflow.Engine
+	kbStore   rag.Store
+	kbFile    string
+}
+
 // App 是组装好的应用。
 type App struct {
 	Cfg        Config
 	Loc        *time.Location
 	Model      llm.ChatModel
 	Embedder   llm.Embedder
-	KB         *rag.KB
-	Tools      *tools.Registry
-	Prompts    *prompt.Store
-	Traces     *trace.Store
-	Agent      *agent.Agent
-	Workflows  *workflow.Engine
+	Store      store.Store
+	Auth       *auth.Service
+	Audit      *audit.Log
 	Scheduler  *automation.Scheduler
 	Biz        *bizmock.Server
 	Connectors []string
-	closers    []func() error
+
+	// 以下指向默认空间的运行环境，供命令行和测试直接使用。
+	KB        *rag.KB
+	Tools     *tools.Registry
+	Prompts   *prompt.Store
+	Traces    *trace.Store
+	Agent     *agent.Agent
+	Workflows *workflow.Engine
+
+	shared   *tools.Registry // 各空间共用的业务系统连接器工具
+	profiles []agent.Profile
+	defs     map[string]workflow.Definition
+	pg       *rag.PGStore
+
+	mu       sync.Mutex
+	runtimes map[string]*Runtime
+	closers  []func() error
 }
 
 // Path 返回配置目录下的路径。
@@ -143,7 +185,13 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	if err != nil {
 		loc = time.FixedZone("CST", 8*3600)
 	}
-	a := &App{Cfg: cfg, Loc: loc}
+	a := &App{Cfg: cfg, Loc: loc, runtimes: map[string]*Runtime{}}
+	ok := false
+	defer func() {
+		if !ok {
+			a.Close()
+		}
+	}()
 	if cfg.UseMock() {
 		a.Model = &llm.Mock{Delay: cfg.MockDelay}
 		a.Embedder = llm.NewHashEmbedder(512)
@@ -157,37 +205,48 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		}
 	}
 
-	var store rag.Store
+	// 应用数据：有 DATABASE_URL 时全部进 PostgreSQL，否则存本地文件（演示和试用）
 	if cfg.DatabaseURL != "" {
+		st, err := store.OpenPG(ctx, cfg.DatabaseURL)
+		if err != nil {
+			return nil, fmt.Errorf("连接 PostgreSQL 失败: %w", err)
+		}
+		a.closers = append(a.closers, st.Close)
+		a.Store = st
 		pg, err := rag.OpenPGStore(ctx, cfg.DatabaseURL, a.Embedder.Dimension())
 		if err != nil {
 			return nil, err
 		}
 		a.closers = append(a.closers, pg.Close)
-		store = pg
+		a.pg = pg
 	} else {
-		// 不同向量模型的维度不同，分文件保存，切换模型时不会混用
-		mem, err := rag.NewMemoryStore(filepath.Join(cfg.DataDir, "kb-"+sanitize(a.Embedder.Name())+".json"))
+		fs, err := store.NewFileStore(filepath.Join(cfg.DataDir, "records"))
 		if err != nil {
 			return nil, err
 		}
-		store = mem
+		fs.Limits = map[string]int{"trace": 3000, "audit": 20000, "workflow_run": 1000}
+		a.Store = fs
 	}
-	if a.KB, err = rag.NewKB(ctx, store, a.Embedder); err != nil {
+	a.Audit = audit.New(a.Store)
+	if a.Auth, err = auth.New(ctx, a.Store); err != nil {
 		return nil, err
+	}
+	if cfg.AdminEmail == "" {
+		cfg.AdminEmail = "admin@dapeng.local"
+	}
+	created, generated, err := a.Auth.Bootstrap(ctx, cfg.AdminEmail, cfg.AdminPassword)
+	if err != nil {
+		return nil, fmt.Errorf("初始化管理员失败: %w", err)
+	}
+	if created {
+		if generated != "" {
+			slog.Warn("已创建管理员账号，请用下面的初始密码登录并立即修改（只显示这一次）", "email", cfg.AdminEmail, "password", generated)
+		} else {
+			slog.Info("已创建管理员账号", "email", cfg.AdminEmail)
+		}
 	}
 
-	if a.Prompts, err = prompt.Load(a.Path("prompts"), filepath.Join(cfg.DataDir, "prompt-overrides.json")); err != nil {
-		return nil, err
-	}
-	if a.Traces, err = trace.NewStore(filepath.Join(cfg.DataDir, "traces.jsonl"), 3000); err != nil {
-		return nil, err
-	}
-
-	a.Tools = tools.NewRegistry()
-	if err := tools.RegisterBuiltins(a.Tools, a.KB, loc); err != nil {
-		return nil, err
-	}
+	a.shared = tools.NewRegistry()
 	if cfg.MockBiz {
 		a.Biz = bizmock.New()
 	}
@@ -197,42 +256,113 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	}
 	if _, err := os.Stat(a.Path("connectors.yaml")); err == nil {
 		client := &http.Client{Timeout: 20 * time.Second}
-		if a.Connectors, err = tools.LoadConnectors(a.Tools, a.Path("connectors.yaml"), vars, client); err != nil {
+		if a.Connectors, err = tools.LoadConnectors(a.shared, a.Path("connectors.yaml"), vars, client); err != nil {
 			return nil, err
 		}
 	}
 	if cfg.BizDBURL != "" {
-		if err := tools.RegisterSQL(a.Tools, cfg.BizDBURL, 100); err != nil {
+		if err := tools.RegisterSQL(a.shared, cfg.BizDBURL, 100); err != nil {
 			return nil, err
 		}
 		a.Connectors = append(a.Connectors, "sql")
 	}
 
-	profiles, err := agent.LoadProfiles(a.Path("agents.yaml"))
-	if err != nil {
+	if a.profiles, err = agent.LoadProfiles(a.Path("agents.yaml")); err != nil {
 		return nil, err
 	}
-	for _, p := range profiles {
-		if _, err := a.Prompts.Get(p.Prompt, ""); err != nil {
-			return nil, fmt.Errorf("智能体 %s 引用的提示词 %s 不存在", p.ID, p.Prompt)
-		}
+	if a.defs, err = workflow.LoadDefinitions(a.Path("workflows")); err != nil {
+		return nil, err
 	}
-	a.Agent = agent.New(a.Model, a.Tools, a.Prompts, a.Traces, profiles)
-	a.Agent.Now = func() time.Time { return time.Now().In(loc) }
 
-	defs, err := workflow.LoadDefinitions(a.Path("workflows"))
+	def, err := a.Runtime(ctx, auth.DefaultWorkspace)
 	if err != nil {
 		return nil, err
 	}
-	a.Workflows = workflow.NewEngine(defs, filepath.Join(cfg.DataDir, "workflow-runs.json"))
-	a.Workflows.Tools, a.Workflows.KB, a.Workflows.Model, a.Workflows.Prompts, a.Workflows.Agent, a.Workflows.Traces = a.Tools, a.KB, a.Model, a.Prompts, a.Agent, a.Traces
-	if a.Scheduler, err = automation.New(a.Workflows, loc); err != nil {
+	a.KB, a.Tools, a.Prompts, a.Traces, a.Agent, a.Workflows = def.KB, def.Tools, def.Prompts, def.Traces, def.Agent, def.Workflows
+	// 定时任务在默认空间里运行
+	if a.Scheduler, err = automation.New(def.Workflows, loc); err != nil {
 		return nil, err
 	}
+	ok = true
 	return a, nil
 }
 
-// SeedKnowledge 在知识库为空时导入 knowledge/ 下的示例文档。
+// Runtime 返回某个工作空间的运行环境，第一次访问时创建。调用方需先确认空间存在且有权限。
+func (a *App) Runtime(ctx context.Context, ws string) (*Runtime, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if rt, ok := a.runtimes[ws]; ok {
+		return rt, nil
+	}
+	if _, ok := a.Auth.Workspace(ws); !ok {
+		return nil, fmt.Errorf("工作空间 %s 不存在", ws)
+	}
+	rt := &Runtime{WS: ws}
+	if a.pg != nil {
+		rt.kbStore = a.pg.Scope(ws)
+	} else {
+		// 不同向量模型的维度不同，分文件保存，切换模型时不会混用
+		rt.kbFile = filepath.Join(a.Cfg.DataDir, "workspaces", sanitize(ws), "kb-"+sanitize(a.Embedder.Name())+".json")
+		mem, err := rag.NewMemoryStore(rt.kbFile)
+		if err != nil {
+			return nil, err
+		}
+		rt.kbStore = mem
+	}
+	var err error
+	if rt.KB, err = rag.NewKB(ctx, rt.kbStore, a.Embedder); err != nil {
+		return nil, err
+	}
+	rt.KB.Namespace = ws
+	if rt.Prompts, err = prompt.Load(a.Path("prompts"), store.Of(a.Store, "prompt", ws)); err != nil {
+		return nil, err
+	}
+	if rt.Traces, err = trace.NewStore(store.Of(a.Store, "trace", ws), 3000); err != nil {
+		return nil, err
+	}
+	rt.Tools = tools.NewRegistry()
+	if err := tools.RegisterBuiltins(rt.Tools, rt.KB, a.Loc); err != nil {
+		return nil, err
+	}
+	rt.Tools.Include(a.shared)
+	for _, p := range a.profiles {
+		if _, err := rt.Prompts.Get(p.Prompt, ""); err != nil {
+			return nil, fmt.Errorf("智能体 %s 引用的提示词 %s 不存在", p.ID, p.Prompt)
+		}
+	}
+	rt.Agent = agent.New(a.Model, rt.Tools, rt.Prompts, rt.Traces, a.profiles)
+	rt.Agent.Now = func() time.Time { return time.Now().In(a.Loc) }
+	if rt.Workflows, err = workflow.NewEngine(a.defs, store.Of(a.Store, "workflow_run", ws)); err != nil {
+		return nil, err
+	}
+	rt.Workflows.Tools, rt.Workflows.KB, rt.Workflows.Model, rt.Workflows.Prompts, rt.Workflows.Agent, rt.Workflows.Traces = rt.Tools, rt.KB, a.Model, rt.Prompts, rt.Agent, rt.Traces
+	a.runtimes[ws] = rt
+	return rt, nil
+}
+
+// DeleteWorkspace 删除工作空间及其全部数据（知识库、运行记录、提示词版本、审计日志）。
+func (a *App) DeleteWorkspace(ctx context.Context, ws string) error {
+	rt, err := a.Runtime(ctx, ws)
+	if err != nil {
+		return err
+	}
+	if err := a.Auth.DeleteWorkspace(ctx, ws); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	delete(a.runtimes, ws)
+	a.mu.Unlock()
+	if pg, ok := rt.kbStore.(*rag.PGStore); ok {
+		if err := pg.DeleteAll(ctx); err != nil {
+			return err
+		}
+	} else if rt.kbFile != "" {
+		_ = os.RemoveAll(filepath.Dir(rt.kbFile))
+	}
+	return a.Store.DeleteWorkspace(ctx, ws)
+}
+
+// SeedKnowledge 在默认空间知识库为空时导入 knowledge/ 下的示例文档。
 func (a *App) SeedKnowledge(ctx context.Context) error {
 	docs, err := a.KB.Documents(ctx)
 	if err != nil || len(docs) > 0 {
@@ -251,9 +381,10 @@ func (a *App) SeedKnowledge(ctx context.Context) error {
 
 // Close 释放资源。
 func (a *App) Close() {
-	for _, c := range a.closers {
-		_ = c()
+	for i := len(a.closers) - 1; i >= 0; i-- {
+		_ = a.closers[i]()
 	}
+	a.closers = nil
 }
 
 func sanitize(s string) string {

@@ -3,7 +3,7 @@
 package prompt
 
 import (
-	"encoding/json"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/wangzhipen/Dapeng-Agent/internal/store"
 )
 
 // Version 是提示词的一个版本。
@@ -56,11 +58,12 @@ var (
 	ErrInvalid  = errors.New("提示词内容不合法")
 )
 
-// Store 从目录加载提示词，运行中的修改（新版本、切换生效版本）写入 overridePath。
+// Store 从目录加载提示词，运行中的修改（新版本、切换生效版本）写入持久化层。
+// 每个工作空间有自己的 Store：仓库里的 YAML 是共同的起点，各空间的改动互不影响。
 type Store struct {
-	mu           sync.RWMutex
-	items        map[string]*Template
-	overridePath string
+	mu    sync.RWMutex
+	items map[string]*Template
+	col   *store.Collection
 }
 
 type overrides struct {
@@ -68,9 +71,9 @@ type overrides struct {
 	Versions map[string][]Version `json:"versions"`
 }
 
-// Load 读取 dir 下所有 *.yaml，并合并 overridePath 中的运行时修改。
-func Load(dir, overridePath string) (*Store, error) {
-	s := &Store{items: map[string]*Template{}, overridePath: overridePath}
+// Load 读取 dir 下所有 *.yaml，并合并 col 中保存的运行时修改；col 为 nil 时不持久化。
+func Load(dir string, col *store.Collection) (*Store, error) {
+	s := &Store{items: map[string]*Template{}, col: col}
 	files, err := filepath.Glob(filepath.Join(dir, "*.yaml"))
 	if err != nil {
 		return nil, err
@@ -92,22 +95,23 @@ func Load(dir, overridePath string) (*Store, error) {
 		}
 		s.items[t.ID] = &t
 	}
-	if overridePath != "" {
-		if data, err := os.ReadFile(overridePath); err == nil {
-			var o overrides
-			if json.Unmarshal(data, &o) == nil {
-				for id, vs := range o.Versions {
-					if t := s.items[id]; t != nil {
-						t.Versions = append(t.Versions, vs...)
-					}
-				}
-				for id, v := range o.Active {
-					if t := s.items[id]; t != nil && t.find(v) != nil {
-						t.Active = v
-					}
-				}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var o overrides
+	switch err := col.Get(ctx, "overrides", &o); {
+	case err == nil:
+		for id, vs := range o.Versions {
+			if t := s.items[id]; t != nil {
+				t.Versions = append(t.Versions, vs...)
 			}
 		}
+		for id, v := range o.Active {
+			if t := s.items[id]; t != nil && t.find(v) != nil {
+				t.Active = v
+			}
+		}
+	case !errors.Is(err, store.ErrNotFound):
+		return nil, err
 	}
 	return s, nil
 }
@@ -207,7 +211,7 @@ func (s *Store) SetActive(id, version string) error {
 }
 
 func (s *Store) saveLocked() error {
-	if s.overridePath == "" {
+	if s.col == nil {
 		return nil
 	}
 	// 只保存运行时新增的版本与生效版本；仓库里的 YAML 保持原样，便于代码评审。
@@ -220,9 +224,7 @@ func (s *Store) saveLocked() error {
 			}
 		}
 	}
-	data, _ := json.MarshalIndent(o, "", "  ")
-	if err := os.MkdirAll(filepath.Dir(s.overridePath), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(s.overridePath, data, 0o644)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return s.col.Put(ctx, "overrides", o)
 }

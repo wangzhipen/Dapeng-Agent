@@ -1,14 +1,20 @@
 package trace
 
 import (
-	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/wangzhipen/Dapeng-Agent/internal/store"
 )
 
 func TestStoreMetricsAndFeedback(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "traces.jsonl")
-	s, err := NewStore(path, 100)
+	dir := t.TempDir()
+	fs, err := store.NewFileStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	col := store.Of(fs, "trace", "default")
+	s, err := NewStore(col, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +48,8 @@ func TestStoreMetricsAndFeedback(t *testing.T) {
 	}
 
 	// 重新打开文件能恢复记录和反馈
-	s2, err := NewStore(path, 100)
+	fs2, _ := store.NewFileStore(dir) // 新实例，不共享内存缓存
+	s2, err := NewStore(store.Of(fs2, "trace", "default"), 100)
 	if err != nil {
 		t.Fatal(err)
 	}

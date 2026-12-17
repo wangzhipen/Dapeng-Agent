@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -34,6 +35,7 @@ import (
 	"github.com/wangzhipen/Dapeng-Agent/internal/llm"
 	"github.com/wangzhipen/Dapeng-Agent/internal/prompt"
 	"github.com/wangzhipen/Dapeng-Agent/internal/rag"
+	"github.com/wangzhipen/Dapeng-Agent/internal/store"
 	"github.com/wangzhipen/Dapeng-Agent/internal/tools"
 	"github.com/wangzhipen/Dapeng-Agent/internal/trace"
 )
@@ -127,8 +129,11 @@ type Engine struct {
 
 	mu   sync.Mutex
 	runs map[string]*Run
-	path string
+	col  *store.Collection
 }
+
+// keepRuns 是内存里保留的运行记录数；更早的记录仍在持久化层，可以按需清理。
+const keepRuns = 300
 
 var (
 	ErrNotFound = errors.New("工作流不存在")
@@ -207,20 +212,23 @@ func Validate(d Definition) error {
 	return nil
 }
 
-// NewEngine 创建引擎；runsPath 非空时持久化运行记录。
-func NewEngine(defs map[string]Definition, runsPath string) *Engine {
-	e := &Engine{Defs: defs, MaxSteps: 50, runs: map[string]*Run{}, path: runsPath}
-	if runsPath != "" {
-		if data, err := os.ReadFile(runsPath); err == nil {
-			var runs []*Run
-			if json.Unmarshal(data, &runs) == nil {
-				for _, r := range runs {
-					e.runs[r.ID] = r
-				}
-			}
-		}
+// NewEngine 创建引擎；col 非空时持久化运行记录，启动时加载最近的记录。
+func NewEngine(defs map[string]Definition, col *store.Collection) (*Engine, error) {
+	e := &Engine{Defs: defs, MaxSteps: 50, runs: map[string]*Run{}, col: col}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	runs, err := store.Load[*Run](ctx, col, keepRuns)
+	if err != nil {
+		return nil, err
 	}
-	return e
+	for _, r := range runs {
+		if r.Status == "running" { // 上次退出时还没跑完的运行无法续上，标记为失败，避免一直显示“运行中”
+			r.Status, r.Error = "failed", "服务重启，运行被中断"
+			_ = col.Put(ctx, r.ID, r)
+		}
+		e.runs[r.ID] = r
+	}
+	return e, nil
 }
 
 // List 返回工作流定义。
@@ -259,24 +267,24 @@ func (e *Engine) Get(id string) (Run, bool) {
 	return *r, true
 }
 
-func (e *Engine) persist() {
-	if e.path == "" {
+// persistLocked 保存一次运行，并在内存里只保留最近的 keepRuns 条。
+func (e *Engine) persistLocked(r *Run) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := e.col.Put(ctx, r.ID, r); err != nil {
+		slog.Error("保存工作流运行记录失败", "run", r.ID, "err", err)
+	}
+	if len(e.runs) <= keepRuns {
 		return
 	}
 	runs := make([]*Run, 0, len(e.runs))
-	for _, r := range e.runs {
-		runs = append(runs, r)
+	for _, x := range e.runs {
+		runs = append(runs, x)
 	}
 	sort.Slice(runs, func(i, j int) bool { return runs[i].CreatedAt.After(runs[j].CreatedAt) })
-	if len(runs) > 300 {
-		for _, old := range runs[300:] {
-			delete(e.runs, old.ID)
-		}
-		runs = runs[:300]
+	for _, old := range runs[keepRuns:] {
+		delete(e.runs, old.ID)
 	}
-	data, _ := json.MarshalIndent(runs, "", " ")
-	_ = os.MkdirAll(filepath.Dir(e.path), 0o755)
-	_ = os.WriteFile(e.path, data, 0o644)
 }
 
 func newID() string {
@@ -384,7 +392,7 @@ func (e *Engine) publish(r *Run) Run {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.runs[r.ID] = c
-	e.persist()
+	e.persistLocked(c)
 	return *c
 }
 

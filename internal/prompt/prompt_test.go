@@ -2,13 +2,16 @@ package prompt
 
 import (
 	"errors"
-	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/wangzhipen/Dapeng-Agent/internal/store"
 )
 
 func TestRenderAndVersions(t *testing.T) {
-	s, err := Load("../../prompts", filepath.Join(t.TempDir(), "overrides.json"))
+	dir := t.TempDir()
+	fs, _ := store.NewFileStore(dir)
+	s, err := Load("../../prompts", store.Of(fs, "prompt", "default"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +39,8 @@ func TestRenderAndVersions(t *testing.T) {
 		t.Fatalf("生效版本应切到 v4：%s", v.Version)
 	}
 	// 覆盖写入后重新加载仍然生效
-	s2, err := Load("../../prompts", s.overridePath)
+	fs2, _ := store.NewFileStore(dir)
+	s2, err := Load("../../prompts", store.Of(fs2, "prompt", "default"))
 	if err != nil {
 		t.Fatal(err)
 	}

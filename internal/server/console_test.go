@@ -119,3 +119,61 @@ func TestConsoleContract(t *testing.T) {
 	obj("trace get", call("GET", "/api/traces/"+tr["id"].(string), ""), "id", "steps")
 	obj("metrics", call("GET", "/api/metrics", ""), "runs", "successRate", "avgLatencyMs", "p95LatencyMs", "avgTokens", "totalTokens", "withCitationRate", "feedbackCount", "positiveRate", "tools", "byAgent")
 }
+
+// TestConsoleContractAccounts 覆盖登录、成员、审计、平台管理、账号设置页用到的接口和字段。
+func TestConsoleContractAccounts(t *testing.T) {
+	ts, _ := newAccountServer(t)
+	b := newBrowser(t, ts)
+	var me map[string]any
+	b.must("POST", "/api/auth/login", `{"email":"root@corp.test","password":"rootpass1"}`, 200, &me)
+	has := func(name string, m map[string]any, keys ...string) {
+		t.Helper()
+		for _, k := range keys {
+			if _, ok := m[k]; !ok {
+				t.Fatalf("%s 缺少字段 %q：%v", name, k, m)
+			}
+		}
+	}
+	at0 := func(name string, v any) map[string]any {
+		t.Helper()
+		list, _ := v.([]any)
+		if len(list) == 0 {
+			t.Fatalf("%s 应是非空数组：%v", name, v)
+		}
+		return list[0].(map[string]any)
+	}
+	has("me", me, "user", "via", "workspaces", "defaultWorkspace")
+	has("me.user", me["user"].(map[string]any), "id", "email", "name", "superAdmin", "disabled", "mustChangePassword", "createdAt")
+	has("me.workspaces[0]", at0("me.workspaces", me["workspaces"]), "id", "name", "createdAt", "role")
+	b.must("GET", "/api/me", "", 200, &me)
+
+	var info map[string]any
+	b.must("GET", "/api/info", "", 200, &info)
+	has("info", info, "workspace", "role", "storage")
+
+	var members map[string]any
+	b.must("GET", "/api/members", "", 200, &members)
+	has("members", members, "members")
+	has("members[0]", at0("members", members["members"]), "id", "email", "name", "role", "addedAt")
+
+	var key map[string]any
+	b.must("POST", "/api/me/keys", `{"name":"合约测试"}`, 201, &key)
+	has("key create", key, "token", "key")
+	var keys []any
+	b.must("GET", "/api/me/keys", "", 200, &keys)
+	has("keys[0]", at0("keys", keys), "id", "name", "prefix", "createdAt")
+
+	var users, workspaces, audit []any
+	b.must("POST", "/api/admin/workspaces", `{"name":"合约测试空间"}`, 201, nil)
+	b.must("GET", "/api/admin/users", "", 200, &users)
+	has("admin users[0]", at0("users", users), "id", "email", "name", "superAdmin", "disabled", "mustChangePassword", "createdAt")
+	b.must("GET", "/api/admin/workspaces", "", 200, &workspaces)
+	has("admin workspaces[0]", at0("workspaces", workspaces), "id", "name", "createdAt", "members")
+	b.must("GET", "/api/admin/audit?limit=300&action=", "", 200, &audit)
+	has("admin audit[0]", at0("audit", audit), "id", "time", "workspace", "actorId", "actor", "action", "result")
+	b.must("POST", "/api/kb/docs", `{"title":"合约","source":"c.md","text":"合约测试文本内容"}`, 201, nil)
+	b.must("GET", "/api/audit?limit=300&action=kb.", "", 200, &audit)
+	if e := at0("audit", audit); e["action"] != "kb.add" {
+		t.Fatalf("按动作筛选：%v", e)
+	}
+}

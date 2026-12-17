@@ -11,9 +11,19 @@ import (
 )
 
 // PGStore 使用 PostgreSQL + pgvector 存储向量，HNSW 索引做近似最近邻检索，适合大规模知识库。
+// 所有工作空间共用一组表，用 workspace_id 隔离；Scope 返回某个工作空间的视图。
 type PGStore struct {
-	db  *sql.DB
-	dim int
+	db        *sql.DB
+	dim       int
+	ws        string
+	iterative bool // pgvector 0.8+ 支持带过滤条件的迭代索引扫描
+}
+
+// Scope 返回只读写某个工作空间数据的视图，共享同一个连接池。
+func (s *PGStore) Scope(ws string) *PGStore {
+	c := *s
+	c.ws = ws
+	return &c
 }
 
 // OpenPGStore 连接数据库并建表（需要 pgvector 扩展）。
@@ -25,7 +35,7 @@ func OpenPGStore(ctx context.Context, dsn string, dim int) (*PGStore, error) {
 	if err := db.PingContext(ctx); err != nil {
 		return nil, fmt.Errorf("连接 PostgreSQL 失败: %w", err)
 	}
-	s := &PGStore{db: db, dim: dim}
+	s := &PGStore{db: db, dim: dim, ws: "default"}
 	// 表名带上向量维度：换用不同维度的向量模型时自动使用新表，避免维度不一致（需要重新导入文档）
 	stmts := []string{
 		`CREATE EXTENSION IF NOT EXISTS vector`,
@@ -45,6 +55,10 @@ func OpenPGStore(ctx context.Context, dsn string, dim int) (*PGStore, error) {
 			heading TEXT NOT NULL,
 			body TEXT NOT NULL,
 			embedding vector(%d) NOT NULL)`, dim),
+		`ALTER TABLE kb_documents ADD COLUMN IF NOT EXISTS workspace_id TEXT NOT NULL DEFAULT 'default'`,
+		`ALTER TABLE kb_chunks ADD COLUMN IF NOT EXISTS workspace_id TEXT NOT NULL DEFAULT 'default'`,
+		`CREATE INDEX IF NOT EXISTS kb_documents_ws ON kb_documents (workspace_id, created_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS kb_chunks_ws ON kb_chunks (workspace_id)`,
 		`CREATE INDEX IF NOT EXISTS kb_chunks_doc ON kb_chunks (doc_id)`,
 		`CREATE INDEX IF NOT EXISTS kb_chunks_hnsw ON kb_chunks USING hnsw (embedding vector_cosine_ops)`,
 	}
@@ -54,7 +68,21 @@ func OpenPGStore(ctx context.Context, dsn string, dim int) (*PGStore, error) {
 			return nil, fmt.Errorf("初始化 pgvector 表失败: %w", err)
 		}
 	}
+	var ver string
+	if err := db.QueryRowContext(ctx, `SELECT extversion FROM pg_extension WHERE extname='vector'`).Scan(&ver); err == nil {
+		s.iterative = versionAtLeast(ver, 0, 8)
+	}
 	return s, nil
+}
+
+func versionAtLeast(v string, major, minor int) bool {
+	parts := strings.SplitN(v, ".", 3)
+	if len(parts) < 2 {
+		return false
+	}
+	a, _ := strconv.Atoi(parts[0])
+	b, _ := strconv.Atoi(parts[1])
+	return a > major || (a == major && b >= minor)
 }
 
 func (s *PGStore) Name() string { return "pgvector" }
@@ -87,19 +115,19 @@ func (s *PGStore) Upsert(ctx context.Context, doc Document, chunks []Chunk) erro
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, s.q(`DELETE FROM kb_documents WHERE id=$1`), doc.ID); err != nil {
+	if _, err := tx.ExecContext(ctx, s.q(`DELETE FROM kb_documents WHERE id=$1 AND workspace_id=$2`), doc.ID, s.ws); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO kb_documents (id,title,source,tags,chunks,runes,hash,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`),
-		doc.ID, doc.Title, doc.Source, strings.Join(doc.Tags, ","), doc.Chunks, doc.Runes, doc.Hash, doc.CreatedAt); err != nil {
+	if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO kb_documents (id,title,source,tags,chunks,runes,hash,created_at,workspace_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`),
+		doc.ID, doc.Title, doc.Source, strings.Join(doc.Tags, ","), doc.Chunks, doc.Runes, doc.Hash, doc.CreatedAt, s.ws); err != nil {
 		return err
 	}
 	for _, c := range chunks {
 		if len(c.Vector) != s.dim {
 			return fmt.Errorf("向量维度 %d 与表定义 %d 不一致", len(c.Vector), s.dim)
 		}
-		if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO kb_chunks (id,doc_id,idx,heading,body,embedding) VALUES ($1,$2,$3,$4,$5,$6::vector)`),
-			c.ID, c.DocID, c.Index, c.Heading, c.Text, vecLiteral(c.Vector)); err != nil {
+		if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO kb_chunks (id,doc_id,idx,heading,body,embedding,workspace_id) VALUES ($1,$2,$3,$4,$5,$6::vector,$7)`),
+			c.ID, c.DocID, c.Index, c.Heading, c.Text, vecLiteral(c.Vector), s.ws); err != nil {
 			return err
 		}
 	}
@@ -107,12 +135,18 @@ func (s *PGStore) Upsert(ctx context.Context, doc Document, chunks []Chunk) erro
 }
 
 func (s *PGStore) Delete(ctx context.Context, docID string) error {
-	_, err := s.db.ExecContext(ctx, s.q(`DELETE FROM kb_documents WHERE id=$1`), docID)
+	_, err := s.db.ExecContext(ctx, s.q(`DELETE FROM kb_documents WHERE id=$1 AND workspace_id=$2`), docID, s.ws)
+	return err
+}
+
+// DeleteAll 删除当前工作空间的全部文档（删除工作空间时使用）。
+func (s *PGStore) DeleteAll(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, s.q(`DELETE FROM kb_documents WHERE workspace_id=$1`), s.ws)
 	return err
 }
 
 func (s *PGStore) Documents(ctx context.Context) ([]Document, error) {
-	rows, err := s.db.QueryContext(ctx, s.q(`SELECT id,title,source,tags,chunks,runes,hash,created_at FROM kb_documents ORDER BY created_at DESC`))
+	rows, err := s.db.QueryContext(ctx, s.q(`SELECT id,title,source,tags,chunks,runes,hash,created_at FROM kb_documents WHERE workspace_id=$1 ORDER BY created_at DESC`), s.ws)
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +167,7 @@ func (s *PGStore) Documents(ctx context.Context) ([]Document, error) {
 }
 
 func (s *PGStore) Chunks(ctx context.Context) ([]Chunk, error) {
-	rows, err := s.db.QueryContext(ctx, s.q(`SELECT id,doc_id,idx,heading,body FROM kb_chunks ORDER BY id`))
+	rows, err := s.db.QueryContext(ctx, s.q(`SELECT id,doc_id,idx,heading,body FROM kb_chunks WHERE workspace_id=$1 ORDER BY id`), s.ws)
 	if err != nil {
 		return nil, err
 	}
@@ -150,8 +184,19 @@ func (s *PGStore) Chunks(ctx context.Context) ([]Chunk, error) {
 }
 
 func (s *PGStore) VectorSearch(ctx context.Context, vec []float32, k int) ([]Scored, error) {
-	rows, err := s.db.QueryContext(ctx, s.q(`SELECT id,doc_id,idx,heading,body, 1 - (embedding <=> $1::vector) AS score
-		FROM kb_chunks ORDER BY embedding <=> $1::vector LIMIT $2`), vecLiteral(vec), k)
+	// 带 workspace_id 过滤的 HNSW 检索：pgvector 0.8+ 打开迭代扫描，保证过滤后仍能取满 k 条
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if s.iterative {
+		if _, err := tx.ExecContext(ctx, `SET LOCAL hnsw.iterative_scan = strict_order`); err != nil {
+			return nil, err
+		}
+	}
+	rows, err := tx.QueryContext(ctx, s.q(`SELECT id,doc_id,idx,heading,body, 1 - (embedding <=> $1::vector) AS score
+		FROM kb_chunks WHERE workspace_id=$3 ORDER BY embedding <=> $1::vector LIMIT $2`), vecLiteral(vec), k, s.ws)
 	if err != nil {
 		return nil, err
 	}

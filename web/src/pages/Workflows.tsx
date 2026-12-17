@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { api, fmtTime, type Job, type WorkflowDef, type WorkflowRun } from '../api'
+import { api, atLeast, fmtTime, type Job, type WorkflowDef, type WorkflowRun } from '../api'
+import { useSession } from '../session'
 
 const STATUS: Record<string, string> = {
   running: '运行中',
@@ -17,6 +18,7 @@ function show(v: unknown): string {
 }
 
 export default function WorkflowsPage() {
+  const canRun = atLeast(useSession().role, 'member')
   const [defs, setDefs] = useState<WorkflowDef[]>([])
   const [runs, setRuns] = useState<WorkflowRun[]>([])
   const [jobs, setJobs] = useState<Job[]>([])
@@ -128,7 +130,7 @@ export default function WorkflowsPage() {
                     <input value={inputs[i.name] ?? ''} onChange={(e) => setInputs({ ...inputs, [i.name]: e.target.value })} />
                   </label>
                 ))}
-                <button className="primary" onClick={start} disabled={busy}>运行</button>
+                <button className="primary" onClick={start} disabled={busy || !canRun} title={canRun ? '' : '只读成员不能运行工作流'}>运行</button>
               </div>
               {err && <p className="error">{err}</p>}
             </section>
@@ -144,8 +146,8 @@ export default function WorkflowsPage() {
                 <div className="confirm-card">
                   <div className="confirm-title">待审批：{run.approval}</div>
                   <div className="row end">
-                    <button onClick={() => approve(false)} disabled={busy}>驳回</button>
-                    <button className="primary" onClick={() => approve(true)} disabled={busy}>同意并继续</button>
+                    <button onClick={() => approve(false)} disabled={busy || !canRun}>驳回</button>
+                    <button className="primary" onClick={() => approve(true)} disabled={busy || !canRun}>同意并继续</button>
                   </div>
                 </div>
               )}

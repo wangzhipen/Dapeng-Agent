@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import { api, fmtTime, type PromptTemplate } from '../api'
+import { useSession } from '../session'
 
 export default function PromptsPage() {
+  const canEdit = useSession().role === 'admin'
   const [list, setList] = useState<PromptTemplate[]>([])
   const [sel, setSel] = useState('')
   const [ver, setVer] = useState('')
@@ -77,7 +79,7 @@ export default function PromptsPage() {
                 <h3>{tpl.name}</h3>
                 <p className="muted">{tpl.description}</p>
               </div>
-              <button onClick={startNew}>基于当前版本新建</button>
+              {canEdit && <button onClick={startNew}>基于当前版本新建</button>}
             </div>
             {msg && <p className="notice">{msg}</p>}
             {!editing && (
@@ -105,7 +107,7 @@ export default function PromptsPage() {
                     )}
                     {v.version !== tpl.active && (
                       <div className="row end">
-                        <button className="primary" onClick={() => activate(v.version)}>设为生效版本</button>
+                        <button className="primary" onClick={() => activate(v.version)} disabled={!canEdit} title={canEdit ? '' : '需要空间管理员权限'}>设为生效版本</button>
                       </div>
                     )}
                   </>
