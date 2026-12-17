@@ -1,0 +1,11 @@
+# 运行数据（知识库索引、运行记录、提示词覆盖）
+/data/
+*.log
+.env
+/dapeng-agent
+
+# 前端
+web/node_modules/
+web/dist/*
+!web/dist/.gitkeep
+web/tsconfig.tsbuildinfo

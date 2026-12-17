@@ -1,0 +1,74 @@
+id: ticket-triage
+name: 工单智能分派
+description: 读取新工单 → 检索知识库 → 大模型分类定级 → 找到对应负责人 → 高优先级先人工确认 → 自动分派 → 起草回复。可由工单系统通过 Webhook 触发。
+inputs:
+  - name: ticket_id
+    description: 工单号，例如 T-1001
+    required: true
+steps:
+  - id: fetch
+    name: 读取工单
+    type: tool
+    tool: biz_ticket_get
+    args:
+      id: "{{inputs.ticket_id}}"
+
+  - id: kb
+    name: 检索相关资料
+    type: retrieve
+    query: "{{steps.fetch.title}} {{steps.fetch.description}}"
+    top_k: 3
+
+  - id: classify
+    name: 分类与定级
+    type: llm
+    prompt: ticket-classify
+    json: true
+    vars:
+      ticket: "{{steps.fetch}}"
+      knowledge: "{{steps.kb.text}}"
+
+  - id: staff
+    name: 查找负责人
+    type: tool
+    tool: biz_employee_find
+    args:
+      skill: "{{steps.classify.category}}"
+
+  - id: is_high
+    name: 是否高优先级
+    type: condition
+    if: "{{steps.classify.priority}} == high"
+    then: confirm_high
+    else: assign
+
+  - id: confirm_high
+    name: 高优先级人工确认
+    type: approval
+    message: "工单 {{inputs.ticket_id}} 被判为高优先级（{{steps.classify.summary}}），确认后分派给 {{steps.staff.employees.0.name}} 并升级处理。"
+    next: assign
+
+  - id: assign
+    name: 分派工单
+    type: tool
+    tool: biz_ticket_update
+    # 分派属于例行写操作，由流程作者显式授权自动执行；未声明 auto_approve 的写操作会暂停等待审批。
+    auto_approve: true
+    args:
+      id: "{{inputs.ticket_id}}"
+      assignee: "{{steps.staff.employees.0.name}}"
+      category: "{{steps.classify.category}}"
+      priority: "{{steps.classify.priority}}"
+      status: processing
+
+  - id: reply
+    name: 起草回复
+    type: llm
+    prompt: ticket-reply
+    vars:
+      ticket: "{{steps.fetch}}"
+      triage: "{{steps.classify}}"
+      assignee: "{{steps.staff.employees.0.name}}"
+      knowledge: "{{steps.kb.text}}"
+
+output: "{{steps.reply}}"

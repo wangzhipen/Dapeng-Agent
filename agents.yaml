@@ -1,0 +1,37 @@
+# 业务智能体：每个智能体 = 一个系统提示词 + 一组允许使用的工具。
+# 按场景裁剪工具集，可以减少模型误调用，也便于做权限隔离。
+agents:
+  - id: helpdesk
+    name: 企业服务台
+    description: 解答报销、请假、IT 等制度问题，查询和创建工单
+    prompt: assistant
+    max_steps: 6
+    tools: [knowledge_search, calculator, current_time, biz_ticket_get, biz_ticket_list, biz_ticket_create, biz_employee_find]
+    examples:
+      - 出差去上海住酒店一晚最多能报多少？
+      - VPN 一直提示认证失败怎么办？
+      - 帮我查一下工单 T-1003 的进度
+      - 帮我创建工单：打印机卡纸，三楼的打印机打不出来
+
+  - id: ops
+    name: 运维助手
+    description: 对接 Server-Planel 面板，查询主机状态与告警，按运维手册给建议
+    prompt: ops-assistant
+    max_steps: 6
+    tools: [panel_list_hosts, panel_host_monitor, panel_alerts, knowledge_search, biz_ticket_create, current_time]
+    examples:
+      - 现在服务器状态怎么样，有哪些主机离线？
+      - db-01 现在的监控数据怎么样？
+      - 现在有哪些告警？
+      - 磁盘告警超过 90% 应该怎么处理？
+
+  - id: sales
+    name: 订单助手
+    description: 查询订单、解答售后规则、计算金额
+    prompt: assistant
+    max_steps: 6
+    tools: [biz_order_get, knowledge_search, calculator, sql_tables, sql_query]
+    examples:
+      - 订单 SO-20261208 现在是什么状态？
+      - 门店批量订单怎么退货？
+      - 帮我算一下 12800*0.85+320 是多少

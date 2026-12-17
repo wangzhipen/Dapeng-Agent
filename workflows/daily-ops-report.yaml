@@ -1,0 +1,43 @@
+id: daily-ops-report
+name: 运维与服务台日报
+description: 每个工作日 9:00 自动汇总 Server-Planel 主机与告警、未关闭工单，结合运维手册生成日报。
+schedule: "@weekdays 09:00"
+steps:
+  - id: hosts
+    name: 主机状态
+    type: tool
+    tool: panel_list_hosts
+    continue_on_error: true
+
+  - id: alerts
+    name: 当前告警
+    type: tool
+    tool: panel_alerts
+    continue_on_error: true
+
+  - id: tickets
+    name: 未关闭工单
+    type: tool
+    tool: biz_ticket_list
+    args:
+      status: open
+    continue_on_error: true
+
+  - id: kb
+    name: 检索运维手册
+    type: retrieve
+    query: 磁盘使用率告警 主机离线 处理步骤
+    top_k: 3
+
+  - id: report
+    name: 生成日报
+    type: llm
+    prompt: daily-report
+    vars:
+      date: "{{today}}"
+      hosts: "{{steps.hosts}}"
+      alerts: "{{steps.alerts}}"
+      tickets: "{{steps.tickets}}"
+      knowledge: "{{steps.kb.text}}"
+
+output: "{{steps.report}}"

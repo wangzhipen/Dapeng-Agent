@@ -1,0 +1,48 @@
+id: order-followup
+name: 待付款订单跟进
+description: 查询订单；如果是待付款，起草催付提醒，并在人工审批后创建销售跟进工单。
+inputs:
+  - name: order_id
+    description: 订单号，例如 SO-20261208
+    required: true
+steps:
+  - id: order
+    name: 查询订单
+    type: tool
+    tool: biz_order_get
+    args:
+      id: "{{inputs.order_id}}"
+
+  - id: unpaid
+    name: 是否待付款
+    type: condition
+    if: "{{steps.order.status}} == 待付款"
+    then: kb
+    else: end
+
+  - id: kb
+    name: 检索订单规则
+    type: retrieve
+    query: 待付款 自动取消 规则
+    top_k: 2
+
+  - id: draft
+    name: 起草提醒
+    type: llm
+    prompt: order-reminder
+    vars:
+      order: "{{steps.order}}"
+      knowledge: "{{steps.kb.text}}"
+
+  - id: followup
+    name: 创建跟进工单
+    type: tool
+    tool: biz_ticket_create
+    # 没有 auto_approve：执行前暂停，等待人工审批
+    args:
+      title: "跟进待付款订单 {{inputs.order_id}}"
+      description: "{{steps.draft}}"
+      priority: medium
+      category: 销售
+
+output: "{{steps.draft}}"

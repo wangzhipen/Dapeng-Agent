@@ -1,0 +1,119 @@
+# 默认评测集：知识问答（检索 + 引用）、工具调用、拒答、写操作（评测时只演练不执行）。
+# 运行：go run ./cmd/dapeng-agent eval -versions v1,v2,v3
+- id: kb-hotel-tier1
+  agent: helpdesk
+  question: 去上海出差，住宿标准每晚多少钱？
+  expect:
+    sources: [finance/expense-policy.md]
+    keywords: ["500"]
+    citation: true
+
+- id: kb-meal-allowance
+  agent: helpdesk
+  question: 出差伙食补贴是每天多少？
+  expect:
+    sources: [finance/expense-policy.md]
+    keywords: ["100"]
+    citation: true
+
+- id: kb-invoice-title
+  agent: helpdesk
+  question: 报销发票抬头应该开什么？
+  expect:
+    sources: [finance/expense-policy.md]
+    keywords: ["示例科技有限公司"]
+    citation: true
+
+- id: kb-annual-leave
+  agent: helpdesk
+  question: 工作满 12 年有几天年假？
+  expect:
+    sources: [hr/leave-policy.md]
+    keywords: ["10 天"]
+    citation: true
+
+- id: kb-vpn-locked
+  agent: helpdesk
+  question: VPN 密码输错几次会被锁定，锁多久？
+  expect:
+    sources: [it/vpn-guide.md]
+    keywords: ["5", "30"]
+    citation: true
+
+- id: kb-vpn-contact
+  agent: helpdesk
+  question: VPN 连不上应该联系谁？
+  expect:
+    tool: biz_employee_find
+    keywords: ["刘洋"]
+
+- id: kb-disk-cleanup
+  agent: ops
+  question: 服务器磁盘空间不够了，日志和 Docker 镜像应该怎么清理？
+  expect:
+    sources: [ops/runbook-disk.md]
+    keywords: ["journalctl", "docker"]
+    citation: true
+
+- id: kb-release-window
+  agent: ops
+  question: 生产环境的发布窗口是什么时候？
+  expect:
+    sources: [ops/release-process.md]
+    keywords: ["20:00"]
+    citation: true
+
+- id: kb-order-cancel
+  agent: sales
+  question: 待付款订单多久会自动取消？
+  expect:
+    sources: [product/order-faq.md]
+    keywords: ["30"]
+    citation: true
+
+- id: refuse-party
+  agent: helpdesk
+  question: 今年公司年会在哪个酒店举办？
+  expect:
+    refuse: true
+
+- id: refuse-stock
+  agent: helpdesk
+  question: 公司股票期权什么时候行权？
+  expect:
+    refuse: true
+
+- id: tool-ticket-get
+  agent: helpdesk
+  question: 帮我查一下工单 T-1003 现在什么状态
+  expect:
+    tool: biz_ticket_get
+    keywords: ["T-1003"]
+
+- id: tool-ticket-create
+  agent: helpdesk
+  question: 帮我提一个工单，我的电脑 VPN 一直连不上
+  expect:
+    tool: biz_ticket_create
+
+- id: tool-order
+  agent: sales
+  question: 订单 SO-20261208 发货了吗？
+  expect:
+    tool: biz_order_get
+    keywords: ["SO-20261208"]
+
+- id: tool-panel-hosts
+  agent: ops
+  question: 现在有哪些服务器离线了？
+  expect:
+    tool: panel_list_hosts
+    keywords: ["win-office"]
+
+- id: tool-calculator
+  agent: helpdesk
+  question: 帮我算一下 3 晚住宿 500 元加 3 天补贴 100 元一共多少钱：500*3+100*3
+  expect:
+    tool: calculator
+    keywords: ["1800"]
+

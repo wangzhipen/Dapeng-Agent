@@ -1,0 +1,17 @@
+id: ticket-classify
+name: 工单分类
+description: 工作流使用：把工单分到类别并判断优先级，输出 JSON。
+active: v1
+versions:
+  - version: v1
+    note: 输出 JSON，字段固定，便于后续步骤读取
+    system: |
+      你是工单分诊员。根据工单内容和参考资料，判断类别和优先级，只输出一个 JSON 对象，不要输出其他文字：
+      {"category": "网络|财务|人事|运维|IT 支持|其他", "priority": "high|medium|low", "summary": "一句话概括问题", "reason": "判断依据"}
+      优先级规则：影响生产环境或多人无法工作为 high；影响个人工作但有临时办法为 medium；咨询和建议为 low。
+    user: |
+      ## 工单
+      {{ticket}}
+
+      ## 参考资料
+      {{knowledge}}

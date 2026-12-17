@@ -1,0 +1,35 @@
+# 一键启动：docker compose up -d，然后打开 http://localhost:8080
+# 默认是演示模式；在 .env 里填 LLM_API_KEY 等即可接入真实大模型。
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: dapeng
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dapeng}
+      POSTGRES_DB: dapeng
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dapeng"]
+      interval: 5s
+      retries: 10
+
+  app:
+    build: .
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgres://dapeng:${POSTGRES_PASSWORD:-dapeng}@db:5432/dapeng?sslmode=disable
+      PUBLIC_URL: http://127.0.0.1:8080
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - appdata:/app/data
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  appdata:

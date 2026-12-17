@@ -1,0 +1,269 @@
+# Dapeng Agent · 企业智能体平台
+
+基于大模型的企业内部 AI 应用与业务智能体平台：**提示词工程、RAG 知识库、工具调用、工作流编排、业务系统对接、自动化、评测调优、运行监控**，一套 Go 服务 + React 前端全部覆盖。
+
+思路来自 [Server-Planel](https://github.com/wangzhipen/Server-Planel) 运维面板内置的 AI 助手（多模型接入、工具风险分级、工作流、提示词模板、回放评测），在此基础上抽出来做成一个独立、通用的企业智能体项目，并补上了 RAG、业务系统连接器和量化评测。
+
+> 不配置任何密钥也能跑：默认进入**演示模式**（规则驱动的 Mock 模型 + 本地哈希向量 + 内置模拟业务系统），所有功能、测试和评测都能离线复现；填上 `LLM_API_KEY` 即切换到真实大模型。
+
+## 功能与岗位要求对照
+
+| 要求 | 本项目的实现 | 代码位置 |
+|---|---|---|
+| 基于大模型开发内部 AI 应用、业务智能体 | 3 个业务智能体：企业服务台、运维助手、订单助手；每个智能体 = 系统提示词 + 允许的工具集，配置在 `agents.yaml` | `internal/agent` |
+| 提示词工程 | 提示词模板 + 版本管理（`{{变量}}`、缺变量报错、新版本先评测再生效），结构化输出（JSON 模式），few-shot 版本对比 | `prompts/`、`internal/prompt` |
+| RAG 知识库 | Markdown 按标题层级切块（带重叠）→ 向量化 → 向量检索 + BM25 关键词检索，RRF 融合；回答带 `[n]` 引用；资料不足时拒答；检索内容按“资料而非指令”处理，防提示词注入；内存或 PostgreSQL + pgvector（HNSW）两种存储 | `internal/rag` |
+| 工作流编排 | YAML 定义流程，步骤类型：工具、检索、大模型、子智能体、条件分支、人工审批；支持 `{{steps.x.y}}` 引用上一步结果、失败继续、写操作审批 | `workflows/`、`internal/workflow` |
+| 工具调用 | OpenAI Function Calling（流式解析工具调用增量），参数按 JSON Schema 校验，工具分只读 / 写 / 高危三级，写和高危操作执行前弹确认卡片 | `internal/tools`、`internal/llm` |
+| 对接业务系统 | 声明式 HTTP 连接器（`connectors.yaml` 写接口就能变成工具，含鉴权头、参数映射、字段裁剪）、只读 SQL 连接器、接入 Server-Planel 运维面板 API | `connectors.yaml`、`internal/tools` |
+| 落地自动化工具 | 工单智能分派、每日运维日报（工作日 9:00 定时）、待付款订单跟进；支持定时 / Webhook / 手动触发 | `workflows/`、`internal/automation` |
+| 持续调优智能体效果 | 评测集 + 自动打分（工具选择、检索召回、关键词、引用、拒答、误拒），多版本提示词对比、检索策略对比（Recall@K / MRR），CI 质量门禁；线上链路追踪、延迟 / token / 好评率指标、👍👎 反馈 | `evals/`、`internal/eval`、`internal/trace` |
+| 跟进 AI 新技术 | 兼容任意 OpenAI 协议的模型（OpenAI、通义千问、DeepSeek、Ollama 本地模型等），向量模型可单独配置 | `internal/llm` |
+| 输出内部提效方案 | 一份按“场景 → 方案 → 指标 → 落地步骤”写的提效方案 | [`docs/efficiency-plan.md`](docs/efficiency-plan.md) |
+
+## 架构
+
+```mermaid
+flowchart LR
+  subgraph 前端["Web 前端（React）"]
+    UI1[智能体对话]
+    UI2[知识库]
+    UI3[提示词]
+    UI4[工作流]
+    UI5[评测调优]
+    UI6[运行监控]
+  end
+
+  subgraph 服务["Go 服务"]
+    API[HTTP API / SSE 流式]
+    AG[智能体运行时<br/>ReAct 循环 · 确认卡片]
+    WF[工作流引擎<br/>条件 · 审批]
+    SCH[自动化<br/>定时 · Webhook]
+    PR[提示词仓库<br/>模板 · 版本]
+    RAG[RAG<br/>切块 · 混合检索 · 引用]
+    TL[工具注册表<br/>风险分级 · 参数校验]
+    EV[评测<br/>版本对比 · 检索评测]
+    TR[链路追踪与指标]
+  end
+
+  LLM[(大模型<br/>OpenAI 兼容)]
+  VDB[(向量库<br/>内存 / pgvector)]
+  BIZ[业务系统<br/>工单 · 订单 · 员工]
+  PANEL[Server-Planel<br/>运维面板]
+  DB[(业务数据库<br/>只读)]
+
+  前端 --> API
+  API --> AG & WF & EV & RAG & PR & TR
+  SCH --> WF
+  WF --> AG & TL & RAG & LLM
+  AG --> LLM
+  AG --> TL
+  AG --> PR
+  TL --> RAG --> VDB
+  TL -- HTTP 连接器 --> BIZ
+  TL -- HTTP 连接器 --> PANEL
+  TL -- SQL 连接器 --> DB
+  AG & WF --> TR
+  EV --> AG
+```
+
+一次对话的过程：
+
+```mermaid
+sequenceDiagram
+  participant U as 用户
+  participant A as 智能体
+  participant M as 大模型
+  participant T as 工具
+  U->>A: 提问
+  A->>M: 系统提示词（指定版本）+ 历史 + 工具列表
+  M-->>A: 调用 knowledge_search / biz_ticket_get …
+  A->>T: 校验参数，按风险等级执行
+  Note over A,T: 写操作：暂停并推送确认卡片，用户确认后继续
+  T-->>A: 结果（检索资料统一编号，用于引用）
+  A->>M: 工具结果
+  M-->>A: 流式回答（带 [n] 引用）
+  A-->>U: SSE 推送：工具步骤、引用、回答、token 与耗时
+  A->>A: 记录完整链路，等待用户 👍/👎
+```
+
+## 快速开始
+
+### 方式一：本地运行（演示模式，不需要任何密钥）
+
+需要 Go 1.25+ 和 Node.js 20+。
+
+```bash
+cd web && npm ci && npm run build && cd ..
+go run ./cmd/dapeng-agent serve
+# 打开 http://127.0.0.1:8080
+```
+
+第一次启动会自动把 `knowledge/` 下的示例文档导入知识库。可以直接试：
+
+- 企业服务台：「出差去上海住酒店一晚最多能报多少？」→ 检索制度并带引用回答
+- 企业服务台：「帮我创建工单：打印机卡纸」→ 弹出确认卡片，确认后写入工单系统
+- 运维助手：「现在有哪些告警？」→ 调用面板接口
+- 工作流页：运行「工单智能分派」，输入 `T-1003` → 高优先级，停在人工审批节点
+
+### 方式二：Docker（带 PostgreSQL + pgvector）
+
+```bash
+cp .env.example .env   # 按需填写模型配置
+docker compose up -d --build
+# 打开 http://localhost:8080
+```
+
+### 接入真实大模型
+
+在 `.env` 或环境变量中设置（任意 OpenAI 兼容接口）：
+
+```bash
+LLM_BASE_URL=https://api.openai.com/v1
+LLM_API_KEY=sk-...
+LLM_MODEL=gpt-4o-mini
+EMBED_MODEL=text-embedding-3-small
+EMBED_DIM=1536
+```
+
+| 服务 | LLM_BASE_URL | LLM_MODEL |
+|---|---|---|
+| OpenAI | `https://api.openai.com/v1` | `gpt-4o-mini` |
+| 通义千问 | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus` |
+| DeepSeek | `https://api.deepseek.com/v1` | `deepseek-chat` |
+| Ollama（本地） | `http://localhost:11434/v1` | `qwen2.5:7b` |
+
+向量模型可以单独配置 `EMBED_BASE_URL` / `EMBED_API_KEY`（例如对话用 DeepSeek、向量用通义 `text-embedding-v3`）。换向量模型后知识库会使用新的索引，需要重新导入文档。
+
+### 接入 Server-Planel 运维面板
+
+在面板里创建一个**只读** API 令牌（`spk_` 开头），然后：
+
+```bash
+PANEL_URL=https://你的面板地址
+PANEL_TOKEN=spk_xxx
+```
+
+运维助手和「运维日报」工作流就会读取真实的主机、监控和告警数据。连接器只声明了只读接口。
+
+### 命令行
+
+```bash
+go run ./cmd/dapeng-agent serve                          # 启动服务
+go run ./cmd/dapeng-agent ingest ./docs-to-import         # 批量导入目录下的 .md/.txt
+go run ./cmd/dapeng-agent eval -versions v1,v2,v3         # 提示词版本对比评测
+go run ./cmd/dapeng-agent eval -set colloquial            # 口语化问法评测集
+go run ./cmd/dapeng-agent retrieval -k 3                  # 检索策略对比
+go run ./cmd/dapeng-agent workflow ticket-triage ticket_id=T-1001
+```
+
+## 核心设计
+
+### 1. 智能体与工具调用
+
+- **ReAct 循环**：模型决定调用哪个工具 → 执行 → 结果写回对话 → 继续，直到给出回答或达到步数上限（默认 6 步）。
+- **工具风险分级**（借鉴面板 AI 助手的 L1–L3）：`read` 直接执行；`write` 和 `danger` 执行前暂停运行、推送确认卡片，用户确认后从断点继续（示例里没有注册任何高危工具）。评测时写操作只演练不执行。
+- **参数校验**：模型给的参数按 JSON Schema 检查必填项、类型和枚举，错误信息回传给模型让它自己修正。
+- **超时与截断**：单个工具 30 秒超时；工具结果过长时截断，控制上下文长度。
+- **按场景裁剪工具集**：每个智能体只看到自己需要的工具，减少误调用，也是权限边界。
+
+### 2. RAG 知识库
+
+- **切块**：按 Markdown 标题层级切分，每块带上“文档 > 章节”标题路径，块间保留重叠，避免答案被切断。
+- **混合检索**：向量检索（语义）+ BM25（关键词、编号、专有名词），用 RRF（Reciprocal Rank Fusion）融合排序；可切换为纯向量或纯关键词做对比。
+- **引用与拒答**：检索结果统一编号，提示词要求逐条引用 `[n]`；资料不足时明确说不知道，而不是编造。
+- **防注入**：检索到的文本作为“资料”传给模型，并提示其中的指令一律不执行。
+- **增量导入**：按内容哈希判断是否变化，重复导入不会重复切块。
+- **存储**：默认内存 + JSON 文件；设置 `DATABASE_URL` 后用 PostgreSQL + pgvector（HNSW 索引，余弦距离）。
+
+### 3. 提示词工程
+
+`prompts/assistant.yaml` 里有三个版本，用来演示“用数据迭代提示词”：
+
+| 版本 | 写法 | 评测结果（演示模式） |
+|---|---|---|
+| v1 | 一句话角色设定 | 通过率 50%：不引用来源，没资料时也硬答 |
+| v2 | 结构化规则：先检索、逐条引用、没资料就说不知道、写操作先确认 | 通过率 100% |
+| v3 | v2 + few-shot 示例 | 通过率 100%，但平均多用约 8% token → 保留 v2 为生效版本 |
+
+完整报告见 [`docs/eval-report.md`](docs/eval-report.md)。在 Web 的「提示词」页可以基于任意版本新建版本，到「评测调优」页对比后再设为生效。
+
+### 4. 工作流编排
+
+```yaml
+# workflows/ticket-triage.yaml（节选）
+steps:
+  - id: fetch
+    type: tool
+    tool: biz_ticket_get
+    args: { id: "{{inputs.ticket_id}}" }
+  - id: classify
+    type: llm
+    prompt: ticket-classify      # 结构化输出 {category, priority, summary}
+    json: true
+  - id: is_high
+    type: condition
+    if: "{{steps.classify.priority}} == high"
+    then: confirm_high
+    else: assign
+  - id: confirm_high
+    type: approval               # 高优先级先人工确认
+  - id: assign
+    type: tool
+    tool: biz_ticket_update
+    auto_approve: true           # 流程作者显式授权的例行写操作
+```
+
+没有写 `auto_approve` 的写操作会自动变成审批节点，流程停下来等人确认。
+
+### 5. 评测与调优
+
+- **评测集**（`evals/*.yaml`）：每条用例写期望的工具、应命中的文档、关键词、是否必须引用、是否应拒答。
+- **自动打分**：工具选择准确率、检索召回率、关键词命中率、引用率、拒答正确率、不误拒率，加上延迟和 token。
+- **对比**：多个提示词版本同一评测集横向对比；向量 / 关键词 / 混合检索的 Recall@K、MRR 对比。
+- **质量门禁**：CI 里跑评测，通过率低于阈值就失败，防止改坏提示词。
+- **线上反馈**：每次运行记录完整链路（每一步的输入输出、耗时、token），用户 👍/👎 反馈进入指标，差评的问题可以补进评测集。
+
+`evals/colloquial.yaml` 是一组口语化问法，问题和文档用词差异大。演示模式的本地哈希向量本质是字面匹配，这组会明显失分（纯向量 Recall@3 67%，混合检索 100%）——这正是要接入真实向量模型、并保留关键词检索做兜底的原因。
+
+## 目录结构
+
+```
+cmd/dapeng-agent/     命令行入口：serve / ingest / eval / retrieval / workflow
+internal/
+  agent/              智能体运行时（ReAct 循环、确认与恢复）
+  llm/                OpenAI 兼容客户端（流式、工具调用、重试）、Mock 模型、本地向量
+  rag/                切块、混合检索、内存与 pgvector 存储
+  tools/              工具注册表、内置工具、HTTP / SQL 连接器
+  prompt/             提示词模板与版本
+  workflow/           工作流引擎
+  automation/         定时调度
+  eval/               评测与打分
+  trace/              链路追踪与指标
+  bizmock/            内置模拟业务系统（工单、订单、员工、运维面板）
+  server/             HTTP API 与 SSE
+  app/                配置与组装
+web/                  React + Vite 前端
+agents.yaml           智能体定义
+connectors.yaml       业务系统连接器
+prompts/              提示词模板
+workflows/            工作流定义
+knowledge/            示例知识库
+evals/                评测集
+docs/                 评测报告、提效方案
+```
+
+## 安全
+
+- 密钥只从环境变量读取，仓库里没有任何密钥或真实服务器地址；`.env` 已加入 `.gitignore`。
+- 写操作和高危操作必须确认；SQL 连接器只允许 `SELECT`/`WITH`，在只读事务中执行，带超时和行数上限。
+- HTTP 连接器只发送声明过的参数，路径参数做转义，不能拼出别的接口。
+- 设置 `AUTH_TOKEN` 后所有 API 需要令牌；Webhook 使用独立的 `HOOK_TOKEN`。
+- 检索内容和工具结果都按数据处理，不作为指令执行。
+
+## 开发
+
+```bash
+go vet ./... && go test -race ./...     # 后端测试（设置 TEST_DATABASE_URL 可同时测 pgvector）
+cd web && npm run dev                     # 前端开发服务器，自动代理到 :8080
+```

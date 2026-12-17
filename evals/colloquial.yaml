@@ -1,0 +1,25 @@
+# 口语化问法评测集：问题和文档用词差异大，专门考察向量模型的语义召回能力。
+# 演示模式的本地哈希向量本质上还是按字面匹配，这组用例会明显失分；
+# 接入真实向量模型（如 text-embedding-3-small、bge-m3）后再跑，用来对比向量模型和检索策略。
+# 运行：go run ./cmd/dapeng-agent eval -set colloquial
+- id: kb-colloquial-home-network
+  agent: helpdesk
+  question: 在家连不上公司内网，提示认证不通过
+  expect:
+    sources: [it/vpn-guide.md]
+    citation: true
+
+- id: kb-colloquial-rollback
+  agent: ops
+  question: 上线以后接口出错变多了要不要撤回
+  expect:
+    sources: [ops/release-process.md]
+    citation: true
+
+- id: kb-colloquial-bulk-return
+  agent: sales
+  question: 门店一次退 30 件货需要谁同意
+  expect:
+    sources: [product/order-faq.md]
+    keywords: ["销售经理"]
+    citation: true

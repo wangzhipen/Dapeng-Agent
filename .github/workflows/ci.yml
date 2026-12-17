@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: dapeng
+          POSTGRES_PASSWORD: dapeng
+          POSTGRES_DB: dapeng
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U dapeng" --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: 构建前端
+        working-directory: web
+        run: npm ci --no-audit --no-fund && npm run build
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: go vet
+        run: go vet ./...
+      - name: 单元测试与集成测试（含 pgvector）
+        env:
+          TEST_DATABASE_URL: postgres://dapeng:dapeng@localhost:5432/dapeng?sslmode=disable
+        run: go test -race -count=1 ./...
+      - name: 评测质量门禁（演示模式，v2 通过率不低于 90%）
+        env:
+          LLM_MODE: mock
+          DATA_DIR: ${{ runner.temp }}/data
+        run: |
+          go run ./cmd/dapeng-agent eval -versions v1,v2 -min-pass 0.9 -out eval-report.md
+          go run ./cmd/dapeng-agent retrieval -k 3 >> eval-report.md
+          cat eval-report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: 构建二进制
+        run: go build -o dapeng-agent ./cmd/dapeng-agent
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 构建镜像
+        run: docker build -t dapeng-agent:ci .

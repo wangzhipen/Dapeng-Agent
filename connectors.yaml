@@ -1,0 +1,83 @@
+# 业务系统连接器：用配置声明 REST 接口，智能体即可调用，不需要写代码。
+# 地址和令牌都从环境变量读取（${VAR} 或 ${VAR:-默认值}），不要把密钥写进这个文件。
+# 默认指向内置的模拟业务系统（${SELF_URL}/mock/...），换成真实系统地址即可接入。
+connectors:
+  - name: biz
+    description: 工单系统 / 订单系统 / 员工通讯录
+    base_url: ${BIZ_API_URL:-${SELF_URL}/mock/biz}
+    enabled: ${BIZ_API_URL:-${SELF_URL}}
+    headers:
+      Authorization: Bearer ${BIZ_API_TOKEN}
+    timeout: 15s
+    tools:
+      - name: biz_ticket_get
+        description: 按工单号查询工单详情和处理进度，工单号形如 T-1001
+        method: GET
+        path: /tickets/{id}
+        params:
+          id: {type: string, description: 工单号, required: true}
+      - name: biz_ticket_list
+        description: 查询工单列表，可按状态过滤（open 表示所有未关闭的工单）
+        method: GET
+        path: /tickets
+        query: [status]
+        params:
+          status: {type: string, description: 工单状态, enum: [open, processing, resolved, closed]}
+      - name: biz_ticket_create
+        description: 创建一张新工单
+        method: POST
+        path: /tickets
+        risk: write
+        params:
+          title: {type: string, description: 标题，20 字以内, required: true}
+          description: {type: string, description: 问题描述, required: true}
+          priority: {type: string, description: 优先级, enum: [high, medium, low]}
+          category: {type: string, description: 类别}
+      - name: biz_ticket_update
+        description: 修改工单的处理人、状态、优先级或类别
+        method: PATCH
+        path: /tickets/{id}
+        risk: write
+        params:
+          id: {type: string, description: 工单号, required: true}
+          assignee: {type: string, description: 处理人姓名}
+          status: {type: string, description: 状态, enum: [open, processing, resolved, closed]}
+          priority: {type: string, description: 优先级, enum: [high, medium, low]}
+          category: {type: string, description: 类别}
+      - name: biz_order_get
+        description: 按订单号查询订单状态、金额和物流，订单号形如 SO-20261201
+        method: GET
+        path: /orders/{id}
+        params:
+          id: {type: string, description: 订单号, required: true}
+      - name: biz_employee_find
+        description: 按技能查找负责的同事，例如 网络、财务、运维、人事
+        method: GET
+        path: /employees
+        query: [skill]
+        params:
+          skill: {type: string, description: 技能或类别}
+
+  # Server-Planel 运维面板（只读）。设置 PANEL_URL 和 PANEL_TOKEN（面板里创建的只读 API 令牌，以 spk_ 开头）即可接入真实面板。
+  - name: panel
+    description: Server-Planel 运维面板（只读）
+    base_url: ${PANEL_URL:-${SELF_URL}/mock/panel}
+    enabled: ${PANEL_URL:-${SELF_URL}}
+    headers:
+      Authorization: Bearer ${PANEL_TOKEN}
+    timeout: 15s
+    tools:
+      - name: panel_list_hosts
+        description: 列出面板管理的全部主机及在线状态、CPU、内存、磁盘使用率
+        method: GET
+        path: /api/v8/hosts
+      - name: panel_host_monitor
+        description: 查看某台主机当前的监控数据
+        method: GET
+        path: /api/v8/hosts/{hostId}/monitor/current
+        params:
+          hostId: {type: string, description: 主机 ID 或名称, required: true}
+      - name: panel_alerts
+        description: 查看当前告警列表
+        method: GET
+        path: /api/v8/monitoring/alerts

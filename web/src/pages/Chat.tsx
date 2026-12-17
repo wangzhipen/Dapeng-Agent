@@ -1,0 +1,263 @@
+import { useEffect, useRef, useState } from 'react'
+import { api, stream, type AgentEvent, type Hit, type Profile, type PromptTemplate, type ToolInfo } from '../api'
+
+interface ToolStep {
+  id: string
+  tool: string
+  args?: unknown
+  result?: unknown
+  error?: string
+  rejected?: boolean
+  risk?: string
+}
+interface Pending {
+  tool: string
+  risk: string
+  args: Record<string, unknown>
+  summary: string
+}
+interface Msg {
+  role: 'user' | 'assistant'
+  content: string
+  runId?: string
+  tools?: ToolStep[]
+  citations?: Hit[]
+  pending?: Pending | null
+  meta?: { tokens?: number; durationMs?: number; promptVersion?: string }
+  error?: string
+  feedback?: number
+}
+
+const RISK: Record<string, string> = { read: '只读', write: '写操作', danger: '高危' }
+
+export default function ChatPage() {
+  const [agents, setAgents] = useState<Profile[]>([])
+  const [agent, setAgent] = useState('')
+  const [tools, setTools] = useState<ToolInfo[]>([])
+  const [prompts, setPrompts] = useState<PromptTemplate[]>([])
+  const [version, setVersion] = useState('')
+  const [msgs, setMsgs] = useState<Msg[]>([])
+  const [input, setInput] = useState('')
+  const [busy, setBusy] = useState(false)
+  const endRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    api.get<Profile[]>('/api/agents').then((a) => {
+      setAgents(a)
+      if (a.length) setAgent(a[0].id)
+    })
+    api.get<ToolInfo[]>('/api/tools').then(setTools)
+    api.get<PromptTemplate[]>('/api/prompts').then(setPrompts)
+  }, [])
+  useEffect(() => endRef.current?.scrollIntoView({ behavior: 'smooth' }), [msgs])
+
+  const profile = agents.find((a) => a.id === agent)
+  const tpl = prompts.find((p) => p.id === profile?.prompt)
+
+  // 把事件应用到最后一条助手消息上
+  const apply = (e: AgentEvent) => {
+    setMsgs((prev) => {
+      const list = [...prev]
+      const m = { ...list[list.length - 1] }
+      m.runId = e.runId
+      switch (e.type) {
+        case 'start':
+          m.meta = { ...m.meta, promptVersion: e.data?.promptVersion }
+          break
+        case 'delta':
+          m.content += e.data as string
+          break
+        case 'tool_call':
+          m.tools = [...(m.tools ?? []), { id: e.data.id, tool: e.data.tool, args: e.data.args, risk: e.data.risk }]
+          break
+        case 'tool_result':
+          m.tools = (m.tools ?? []).map((t) =>
+            t.id === e.data.id ? { ...t, result: e.data.result, error: e.data.error, rejected: e.data.rejected } : t,
+          )
+          if (!m.tools.some((t) => t.id === e.data.id)) m.tools.push({ id: e.data.id, tool: e.data.tool, rejected: e.data.rejected })
+          break
+        case 'confirm':
+          m.pending = e.data as Pending
+          break
+        case 'citations':
+          m.citations = e.data as Hit[]
+          break
+        case 'done':
+          m.content = e.data.answer
+          m.citations = e.data.citations ?? m.citations
+          m.meta = { ...m.meta, tokens: e.data.tokens, durationMs: e.data.durationMs }
+          m.pending = null
+          break
+        case 'error':
+          m.error = String(e.data)
+          break
+      }
+      list[list.length - 1] = m
+      return list
+    })
+  }
+
+  const send = async (q?: string) => {
+    const question = (q ?? input).trim()
+    if (!question || busy) return
+    const history = msgs.filter((m) => m.content && !m.pending).map((m) => ({ role: m.role, content: m.content }))
+    setMsgs((p) => [...p, { role: 'user', content: question }, { role: 'assistant', content: '' }])
+    setInput('')
+    setBusy(true)
+    try {
+      await stream('/api/chat', { agent, question, history, promptVersion: version }, apply)
+    } catch (err) {
+      apply({ type: 'error', runId: '', data: (err as Error).message })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const confirm = async (m: Msg, approve: boolean) => {
+    if (!m.runId) return
+    setBusy(true)
+    setMsgs((p) => p.map((x) => (x === m ? { ...x, pending: null, content: '' } : x)))
+    try {
+      await stream(`/api/runs/${m.runId}/confirm`, { approve }, apply)
+    } catch (err) {
+      apply({ type: 'error', runId: m.runId, data: (err as Error).message })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const feedback = async (m: Msg, score: number) => {
+    if (!m.runId) return
+    await api.post(`/api/runs/${m.runId}/feedback`, { score })
+    setMsgs((p) => p.map((x) => (x === m ? { ...x, feedback: score } : x)))
+  }
+
+  return (
+    <div className="chat-page">
+      <div className="chat-main">
+        <header className="page-head">
+          <div>
+            <h2>智能体对话</h2>
+            <p className="muted">{profile?.description}</p>
+          </div>
+          <div className="row">
+            <select value={agent} onChange={(e) => { setAgent(e.target.value); setMsgs([]); setVersion('') }}>
+              {agents.map((a) => (
+                <option key={a.id} value={a.id}>{a.name}</option>
+              ))}
+            </select>
+            <select value={version} onChange={(e) => setVersion(e.target.value)} title="提示词版本">
+              <option value="">提示词：生效版本（{tpl?.active}）</option>
+              {tpl?.versions.map((v) => (
+                <option key={v.version} value={v.version}>{v.version} · {v.note}</option>
+              ))}
+            </select>
+            <button onClick={() => setMsgs([])} disabled={busy}>新对话</button>
+          </div>
+        </header>
+
+        <div className="messages">
+          {msgs.length === 0 && profile && (
+            <div className="empty">
+              <p>试试这些问题：</p>
+              <div className="examples">
+                {profile.examples.map((ex) => (
+                  <button key={ex} onClick={() => send(ex)}>{ex}</button>
+                ))}
+              </div>
+            </div>
+          )}
+          {msgs.map((m, i) => (
+            <div key={i} className={`msg ${m.role}`}>
+              {m.tools && m.tools.length > 0 && (
+                <div className="tool-steps">
+                  {m.tools.map((t) => (
+                    <details key={t.id} className={`tool-step ${t.error ? 'err' : ''}`}>
+                      <summary>
+                        <span className={`risk ${t.risk ?? 'read'}`}>{RISK[t.risk ?? 'read'] ?? t.risk}</span>
+                        调用工具 <code>{t.tool}</code>
+                        {t.rejected ? ' · 已拒绝' : t.error ? ' · 失败' : t.result !== undefined ? ' · 完成' : ' · 执行中…'}
+                      </summary>
+                      {t.args !== undefined && <pre>{JSON.stringify(t.args, null, 2)}</pre>}
+                      {t.result !== undefined && <pre>{JSON.stringify(t.result, null, 2).slice(0, 3000)}</pre>}
+                      {t.error && <pre className="error">{t.error}</pre>}
+                    </details>
+                  ))}
+                </div>
+              )}
+              {(m.content || m.role === 'user') && <div className="bubble">{m.content}</div>}
+              {m.role === 'assistant' && !m.content && !m.error && !m.pending && busy && i === msgs.length - 1 && (
+                <div className="bubble muted">思考中…</div>
+              )}
+              {m.pending && (
+                <div className="confirm-card">
+                  <div className="confirm-title">需要你确认：{m.pending.summary}</div>
+                  <pre>{JSON.stringify(m.pending.args, null, 2)}</pre>
+                  <div className="row end">
+                    <button onClick={() => confirm(m, false)} disabled={busy}>拒绝</button>
+                    <button className="primary" onClick={() => confirm(m, true)} disabled={busy}>确认执行</button>
+                  </div>
+                </div>
+              )}
+              {m.citations && m.citations.length > 0 && (
+                <div className="citations">
+                  {m.citations.map((c) => (
+                    <details key={c.n}>
+                      <summary>
+                        [{c.n}] {c.title}{c.heading ? ` › ${c.heading.split(' > ').pop()}` : ''} <span className="muted">相关度 {c.score.toFixed(2)}</span>
+                      </summary>
+                      <p>{c.text}</p>
+                      <small className="muted">{c.source}</small>
+                    </details>
+                  ))}
+                </div>
+              )}
+              {m.error && <div className="bubble error">出错了：{m.error}</div>}
+              {m.role === 'assistant' && m.meta?.durationMs !== undefined && (
+                <div className="meta">
+                  <span>提示词 {m.meta.promptVersion}</span>
+                  <span>{m.meta.tokens} tokens</span>
+                  <span>{m.meta.durationMs} ms</span>
+                  <button className={`link ${m.feedback === 1 ? 'on' : ''}`} onClick={() => feedback(m, 1)}>👍 有用</button>
+                  <button className={`link ${m.feedback === -1 ? 'on' : ''}`} onClick={() => feedback(m, -1)}>👎 不准</button>
+                </div>
+              )}
+            </div>
+          ))}
+          <div ref={endRef} />
+        </div>
+
+        <div className="composer">
+          <textarea
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault()
+                send()
+              }
+            }}
+            placeholder="输入问题，Enter 发送，Shift+Enter 换行"
+            rows={2}
+          />
+          <button className="primary" onClick={() => send()} disabled={busy || !input.trim()}>发送</button>
+        </div>
+      </div>
+
+      <aside className="chat-side">
+        <h4>可用工具</h4>
+        {tools
+          .filter((t) => profile?.tools.includes(t.name))
+          .map((t) => (
+            <div key={t.name} className="tool-item">
+              <div>
+                <code>{t.name}</code> <span className={`risk ${t.risk}`}>{RISK[t.risk]}</span>
+              </div>
+              <small className="muted">{t.description}</small>
+            </div>
+          ))}
+        <p className="muted small">写操作和高危操作执行前会弹出确认卡片，确认后才会真正执行。</p>
+      </aside>
+    </div>
+  )
+}
