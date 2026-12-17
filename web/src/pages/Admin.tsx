@@ -4,6 +4,7 @@ import { useSession } from '../session'
 import { AuditLog } from './Audit'
 import { ConnectorsPanel, ModelSettingsPanel } from './Settings'
 import { OpsPanel } from './admin/Ops'
+import { Icon, Loading } from '../ui'
 
 type Tab = 'users' | 'workspaces' | 'model' | 'connectors' | 'ops' | 'audit'
 
@@ -12,9 +13,12 @@ export default function AdminPage() {
   return (
     <div className="page">
       <header className="page-head">
-        <div>
-          <h2>平台管理</h2>
-          <p className="muted">管理账号、工作空间、模型接入、业务系统连接器和运维（备份、数据保留、限流）。每个工作空间的知识库、提示词版本、运行记录和审计日志相互隔离。</p>
+        <div className="page-title">
+          <span className="page-icon"><Icon name="settings" size={18} /></span>
+          <div>
+            <h2>平台管理</h2>
+            <p className="muted">管理账号、工作空间、模型接入、业务系统连接器和运维（备份、数据保留、限流）。每个工作空间的知识库、提示词版本、运行记录和审计日志相互隔离。</p>
+          </div>
         </div>
         <div className="tabs">
           <button className={tab === 'users' ? 'active' : ''} onClick={() => setTab('users')}>用户</button>
@@ -126,7 +130,7 @@ function Users() {
       <section className="card">
         <h3>全部用户{users ? `（${users.length}）` : ''}</h3>
         {users === null ? (
-          <p className="muted">加载中…</p>
+          <Loading />
         ) : (
           <table>
             <thead>
@@ -222,7 +226,7 @@ function Workspaces() {
       <section className="card">
         <h3>全部空间{list ? `（${list.length}）` : ''}</h3>
         {list === null ? (
-          <p className="muted">加载中…</p>
+          <Loading />
         ) : (
           <table>
             <thead>

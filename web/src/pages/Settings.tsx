@@ -9,6 +9,7 @@ import {
   type ModelCheck,
   type ModelSettings,
 } from '../api'
+import { Loading, ErrorState } from '../ui'
 
 const providerNames: Record<string, string> = {
   openai: 'OpenAI',
@@ -104,7 +105,7 @@ export function ModelSettingsPanel() {
     api.get<ModelSettings>('/api/admin/settings/model').then(apply, (e: ApiError) => setErr(e.message))
   }, [])
 
-  if (!cur || !f) return <section className="card">{err ? <div className="error">{err}</div> : <p className="muted">加载中…</p>}</section>
+  if (!cur || !f) return <section className="card">{err ? <ErrorState error={err} /> : <Loading />}</section>
 
   const set = (patch: Partial<ModelForm>) => setF({ ...f, ...patch })
   const changeProvider = (p: string) => {
@@ -320,7 +321,7 @@ export function ConnectorsPanel() {
     }
   }
 
-  if (!data) return <section className="card">{err ? <div className="error">{err}</div> : <p className="muted">加载中…</p>}</section>
+  if (!data) return <section className="card">{err ? <ErrorState error={err} /> : <Loading />}</section>
 
   const test = async (name: string) => {
     setChecks({ ...checks, [name]: 'busy' })

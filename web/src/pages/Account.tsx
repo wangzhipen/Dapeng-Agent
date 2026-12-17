@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api, ApiError, fmtTime, roleName, type APIKey } from '../api'
 import { useSession } from '../session'
 import { ChangePasswordForm } from './Login'
+import { Empty, Icon } from '../ui'
 
 export default function AccountPage() {
   const { me } = useSession()
@@ -41,11 +42,14 @@ export default function AccountPage() {
   return (
     <div className="page">
       <header className="page-head">
-        <div>
-          <h2>账号设置</h2>
-          <p className="muted">
-            {me.user.name}（{me.user.email}）{me.user.superAdmin && ' · 平台管理员'}
-          </p>
+        <div className="page-title">
+          <span className="page-icon"><Icon name="user" size={18} /></span>
+          <div>
+            <h2>账号设置</h2>
+            <p className="muted">
+              {me.user.name}（{me.user.email}）{me.user.superAdmin && ' · 平台管理员'}
+            </p>
+          </div>
         </div>
       </header>
       <div className="grid2">
@@ -91,7 +95,7 @@ export default function AccountPage() {
         )}
         {err && <div className="error">{err}</div>}
         {keys.length === 0 ? (
-          <p className="muted">还没有 API Key。</p>
+          <Empty icon="key" title="还没有 API Key" desc="API Key 用于从其它系统调用智能体接口。" />
         ) : (
           <table>
             <thead>

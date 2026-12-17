@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, ApiError, fmtBytes, fmtTime, type OpsStatus } from '../../api'
+import { Loading, ErrorState } from '../../ui'
 
 const KIND_NAME: Record<string, string> = { trace: '对话运行记录', workflow_run: '工作流运行记录', audit: '审计日志' }
 
@@ -46,7 +47,7 @@ export function OpsPanel() {
     }
   }
 
-  if (!st) return err ? <div className="error">{err}</div> : <p className="muted">加载中…</p>
+  if (!st) return err ? <ErrorState error={err} /> : <Loading />
   const c = st.config
   const pg = st.storage === 'postgres'
   return (

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, fmtTime, pct, type Metrics, type TraceRecord } from '../api'
 import Markdown from '../Markdown'
+import { Icon } from '../ui'
 
 export default function ObservePage() {
   const [m, setM] = useState<Metrics | null>(null)
@@ -17,9 +18,12 @@ export default function ObservePage() {
   return (
     <div className="page">
       <header className="page-head">
-        <div>
-          <h2>运行监控</h2>
-          <p className="muted">每次对话、工作流和评测都会记录完整链路（模型调用、工具调用、检索、审批），用来排查问题和持续调优。</p>
+        <div className="page-title">
+          <span className="page-icon"><Icon name="activity" size={18} /></span>
+          <div>
+            <h2>运行监控</h2>
+            <p className="muted">每次对话、工作流和评测都会记录完整链路（模型调用、工具调用、检索、审批），用来排查问题和持续调优。</p>
+          </div>
         </div>
         <button onClick={load}>刷新</button>
       </header>

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, fmtTime, type AuditEntry } from '../api'
+import { Icon, Loading } from '../ui'
 
 // 审计动作的中文名
 export const actionName: Record<string, string> = {
@@ -75,7 +76,7 @@ export function AuditLog({ path }: { path: string }) {
       </div>
       {err && <div className="error">{err}</div>}
       {entries === null ? (
-        <p className="muted">加载中…</p>
+        <Loading />
       ) : entries.length === 0 ? (
         <p className="muted">没有记录。</p>
       ) : (
@@ -106,9 +107,12 @@ export default function AuditPage() {
   return (
     <div className="page">
       <header className="page-head">
-        <div>
-          <h2>审计日志</h2>
-          <p className="muted">本空间里谁在什么时候做了什么：知识库修改、提示词发布、工作流运行和审批、写操作确认、成员变更。</p>
+        <div className="page-title">
+          <span className="page-icon"><Icon name="audit" size={18} /></span>
+          <div>
+            <h2>审计日志</h2>
+            <p className="muted">本空间里谁在什么时候做了什么：知识库修改、提示词发布、工作流运行和审批、写操作确认、成员变更。</p>
+          </div>
         </div>
       </header>
       <AuditLog path="/api/audit" />

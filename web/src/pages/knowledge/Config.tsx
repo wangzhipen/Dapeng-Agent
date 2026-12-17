@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, chunkLabel, fmtTime, type KBConfig, type KBConfigView, type ReindexResult } from '../../api'
 import { ChunkFields, MODE_NAME, RERANK_NAME, STRATEGY_HINT, errText } from './shared'
+import { Loading } from '../../ui'
 
 // ConfigPanel 保存本空间的切分与检索配置。改了切分要重建索引才会对已有文档生效。
 export default function ConfigPanel({ cfg, canEdit, onSaved }: { cfg: KBConfigView | null; canEdit: boolean; onSaved: () => void }) {
@@ -14,7 +15,7 @@ export default function ConfigPanel({ cfg, canEdit, onSaved }: { cfg: KBConfigVi
   useEffect(() => {
     if (cfg) setForm({ chunk: cfg.chunk, mode: cfg.mode, topK: cfg.topK, rerank: cfg.rerank, candidates: cfg.candidates, minScore: cfg.minScore })
   }, [cfg])
-  if (!cfg || !form) return <section className="card muted">加载中…</section>
+  if (!cfg || !form) return <section className="card"><Loading /></section>
 
   const set = (p: Partial<KBConfig>) => setForm({ ...form, ...p })
   const chunkDirty = chunkLabel(form.chunk) !== chunkLabel(cfg.chunk)

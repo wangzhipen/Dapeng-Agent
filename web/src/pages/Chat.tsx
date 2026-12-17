@@ -3,6 +3,7 @@ import { api, atLeast, stream, type AgentEvent, type Conversation, type Hit, typ
 import { ConversationList } from './chat/Conversations'
 import { useSession } from '../session'
 import Markdown from '../Markdown'
+import { Icon } from '../ui'
 
 interface ToolStep {
   id: string
@@ -201,9 +202,12 @@ export default function ChatPage() {
       <ConversationList current={convId} refresh={listTick} onOpen={openConv} onNew={newChat} onDeleted={(id) => id === convId && newChat()} />
       <div className="chat-main">
         <header className="page-head">
-          <div>
-            <h2>智能体对话</h2>
-            <p className="muted">{profile?.description}</p>
+          <div className="page-title">
+            <span className="page-icon"><Icon name="chat" size={18} /></span>
+            <div>
+              <h2>智能体对话</h2>
+              <p className="muted">{profile?.description}</p>
+            </div>
           </div>
           <div className="row">
             <select value={agent} disabled={busy} onChange={(e) => { setAgent(e.target.value); newChat(); setVersion('') }}>
@@ -223,7 +227,10 @@ export default function ChatPage() {
         <div className="messages">
           {msgs.length === 0 && profile && (
             <div className="empty">
-              <p>试试这些问题：</p>
+              <span className="hero-icon"><Icon name="sparkle" size={26} /></span>
+              <div className="hero-title">{profile.name}</div>
+              <p>{profile.description || '有什么可以帮你？'}</p>
+              <p className="small">试试这些问题：</p>
               <div className="examples">
                 {profile.examples.map((ex) => (
                   <button key={ex} onClick={() => send(ex)}>{ex}</button>
@@ -306,7 +313,10 @@ export default function ChatPage() {
             placeholder="输入问题，Enter 发送，Shift+Enter 换行"
             rows={2}
           />
-          <button className="primary" onClick={() => send()} disabled={busy || !input.trim()}>发送</button>
+          <button className="primary" onClick={() => send()} disabled={busy || !input.trim()}>
+            <Icon name="send" />
+            发送
+          </button>
         </div>
       </div>
 

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api, atLeast, fmtTime, type Job, type WorkflowDef, type WorkflowRun } from '../api'
 import { useSession } from '../session'
 import Markdown from '../Markdown'
+import { Icon } from '../ui'
 
 const STATUS: Record<string, string> = {
   running: '运行中',
@@ -81,9 +82,12 @@ export default function WorkflowsPage() {
   return (
     <div className="page">
       <header className="page-head">
-        <div>
-          <h2>工作流编排</h2>
-          <p className="muted">用 YAML 把工具调用、检索、大模型、条件分支和人工审批串成业务流程；可手动、定时或 Webhook 触发。</p>
+        <div className="page-title">
+          <span className="page-icon"><Icon name="flow" size={18} /></span>
+          <div>
+            <h2>工作流编排</h2>
+            <p className="muted">用 YAML 把工具调用、检索、大模型、条件分支和人工审批串成业务流程；可手动、定时或 Webhook 触发。</p>
+          </div>
         </div>
       </header>
       <div className="split">
