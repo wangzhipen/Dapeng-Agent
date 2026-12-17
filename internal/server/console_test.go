@@ -176,4 +176,23 @@ func TestConsoleContractAccounts(t *testing.T) {
 	if e := at0("audit", audit); e["action"] != "kb.add" {
 		t.Fatalf("按动作筛选：%v", e)
 	}
+
+	// 平台配置页面（Settings.tsx）用到的字段
+	var model map[string]any
+	b.must("GET", "/api/admin/settings/model", "", 200, &model)
+	has("model", model, "provider", "baseUrl", "model", "embedModel", "embedBaseUrl", "embedDim", "apiKeyHint", "embedApiKeyHint", "source", "running", "runningEmbedder", "embedPending", "providers")
+	var check map[string]any
+	b.must("POST", "/api/admin/settings/model/test", `{"provider":"mock"}`, 200, &check)
+	has("model check", check, "ok", "latencyMs", "embedOk")
+	var conns map[string]any
+	b.must("PUT", "/api/admin/vars/CONTRACT_VAR", `{"value":"v","secret":true}`, 200, &conns)
+	has("connectors", conns, "connectors", "vars", "example")
+	has("connectors[0]", at0("connectors", conns["connectors"]), "name", "description", "source", "disabled", "loaded", "tools")
+	has("vars[0]", at0("vars", conns["vars"]), "name", "secret", "hint", "updatedAt", "updatedBy")
+	var cchk map[string]any
+	b.must("POST", "/api/admin/connectors/biz/test", "", 200, &cchk)
+	has("connector check", cchk, "ok", "latencyMs")
+	if cchk["ok"] != true {
+		t.Fatalf("内置模拟业务系统应能连通：%v", cchk)
+	}
 }

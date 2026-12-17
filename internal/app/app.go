@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -23,6 +22,8 @@ import (
 	"github.com/wangzhipen/Dapeng-Agent/internal/llm"
 	"github.com/wangzhipen/Dapeng-Agent/internal/prompt"
 	"github.com/wangzhipen/Dapeng-Agent/internal/rag"
+	"github.com/wangzhipen/Dapeng-Agent/internal/secret"
+	"github.com/wangzhipen/Dapeng-Agent/internal/settings"
 	"github.com/wangzhipen/Dapeng-Agent/internal/store"
 	"github.com/wangzhipen/Dapeng-Agent/internal/tools"
 	"github.com/wangzhipen/Dapeng-Agent/internal/trace"
@@ -57,6 +58,8 @@ type Config struct {
 	SeedSamples bool
 	// SecureCookie 为 true 时登录 Cookie 只走 HTTPS（生产环境放在 HTTPS 反向代理后面时打开）。
 	SecureCookie bool
+	// SecretKey 是加密界面里保存的 API Key、令牌用的主密钥；留空时在数据目录生成 secret.key。
+	SecretKey string
 }
 
 func env(key, def string) string {
@@ -88,6 +91,7 @@ func FromEnv() Config {
 		AdminPassword: env("ADMIN_PASSWORD", ""),
 		SeedSamples:   env("SEED_SAMPLES", "true") != "false",
 		SecureCookie:  env("COOKIE_SECURE", "false") == "true",
+		SecretKey:     env("SECRET_KEY", ""),
 	}
 	c.EmbedBase = env("EMBED_BASE_URL", c.LLMBaseURL)
 	c.EmbedKey = env("EMBED_API_KEY", c.LLMAPIKey)
@@ -145,16 +149,18 @@ type Runtime struct {
 
 // App 是组装好的应用。
 type App struct {
-	Cfg        Config
-	Loc        *time.Location
-	Model      llm.ChatModel
-	Embedder   llm.Embedder
-	Store      store.Store
-	Auth       *auth.Service
-	Audit      *audit.Log
-	Scheduler  *automation.Scheduler
-	Biz        *bizmock.Server
-	Connectors []string
+	Cfg Config
+	Loc *time.Location
+	// Model 可以在运行中替换（管理员在界面里修改模型配置后立即生效）。
+	Model     *llm.Switch
+	Embedder  llm.Embedder
+	Store     store.Store
+	Auth      *auth.Service
+	Audit     *audit.Log
+	Secrets   *secret.Box
+	Settings  *settings.Service
+	Scheduler *automation.Scheduler
+	Biz       *bizmock.Server
 
 	// 以下指向默认空间的运行环境，供命令行和测试直接使用。
 	KB        *rag.KB
@@ -164,10 +170,12 @@ type App struct {
 	Agent     *agent.Agent
 	Workflows *workflow.Engine
 
-	shared   *tools.Registry // 各空间共用的业务系统连接器工具
-	profiles []agent.Profile
-	defs     map[string]workflow.Definition
-	pg       *rag.PGStore
+	connMu     sync.Mutex
+	shared     *tools.Registry // 各空间共用的业务系统连接器工具
+	connStatus []ConnectorStatus
+	profiles   []agent.Profile
+	defs       map[string]workflow.Definition
+	pg         *rag.PGStore
 
 	mu       sync.Mutex
 	runtimes map[string]*Runtime
@@ -192,18 +200,6 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 			a.Close()
 		}
 	}()
-	if cfg.UseMock() {
-		a.Model = &llm.Mock{Delay: cfg.MockDelay}
-		a.Embedder = llm.NewHashEmbedder(512)
-		slog.Warn("未配置 LLM_API_KEY，使用 Mock 模型和本地哈希向量（仅用于演示）")
-	} else {
-		a.Model = llm.NewOpenAI(cfg.LLMBaseURL, cfg.LLMAPIKey, cfg.LLMModel, "", 0)
-		if cfg.EmbedModel == "local-hash" {
-			a.Embedder = llm.NewHashEmbedder(512)
-		} else {
-			a.Embedder = llm.NewOpenAI(cfg.EmbedBase, cfg.EmbedKey, "", cfg.EmbedModel, cfg.EmbedDim)
-		}
-	}
 
 	// 应用数据：有 DATABASE_URL 时全部进 PostgreSQL，否则存本地文件（演示和试用）
 	if cfg.DatabaseURL != "" {
@@ -213,12 +209,6 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		}
 		a.closers = append(a.closers, st.Close)
 		a.Store = st
-		pg, err := rag.OpenPGStore(ctx, cfg.DatabaseURL, a.Embedder.Dimension())
-		if err != nil {
-			return nil, err
-		}
-		a.closers = append(a.closers, pg.Close)
-		a.pg = pg
 	} else {
 		fs, err := store.NewFileStore(filepath.Join(cfg.DataDir, "records"))
 		if err != nil {
@@ -226,6 +216,31 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		}
 		fs.Limits = map[string]int{"trace": 3000, "audit": 20000, "workflow_run": 1000}
 		a.Store = fs
+	}
+	if a.Secrets, err = secret.Open(cfg.SecretKey, filepath.Join(cfg.DataDir, "secret.key")); err != nil {
+		return nil, fmt.Errorf("加载主密钥失败: %w", err)
+	}
+	if a.Secrets.Source == "generated" {
+		slog.Warn("未设置 SECRET_KEY，已在数据目录生成 secret.key；使用 PostgreSQL 或容器部署时请设置 SECRET_KEY，否则换机器后无法解开已保存的密钥", "file", filepath.Join(cfg.DataDir, "secret.key"))
+	}
+	if a.Settings, err = settings.Open(ctx, a.Store, a.Secrets); err != nil {
+		return nil, err
+	}
+
+	// 模型：界面里保存过就用保存的，否则用环境变量
+	m := a.ActiveModel()
+	a.Model = llm.NewSwitch(BuildChat(m, cfg.MockDelay))
+	a.Embedder = BuildEmbedder(m)
+	if m.Provider == "mock" {
+		slog.Warn("未配置模型，使用 Mock 模型和本地哈希向量（仅用于演示）；可在“平台管理 → 模型”里配置")
+	}
+	if cfg.DatabaseURL != "" {
+		pg, err := rag.OpenPGStore(ctx, cfg.DatabaseURL, a.Embedder.Dimension())
+		if err != nil {
+			return nil, err
+		}
+		a.closers = append(a.closers, pg.Close)
+		a.pg = pg
 	}
 	a.Audit = audit.New(a.Store)
 	if a.Auth, err = auth.New(ctx, a.Store); err != nil {
@@ -246,25 +261,11 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		}
 	}
 
-	a.shared = tools.NewRegistry()
 	if cfg.MockBiz {
 		a.Biz = bizmock.New()
 	}
-	vars := map[string]string{"SELF_URL": cfg.PublicURL}
-	if !cfg.MockBiz {
-		vars["SELF_URL"] = ""
-	}
-	if _, err := os.Stat(a.Path("connectors.yaml")); err == nil {
-		client := &http.Client{Timeout: 20 * time.Second}
-		if a.Connectors, err = tools.LoadConnectors(a.shared, a.Path("connectors.yaml"), vars, client); err != nil {
-			return nil, err
-		}
-	}
-	if cfg.BizDBURL != "" {
-		if err := tools.RegisterSQL(a.shared, cfg.BizDBURL, 100); err != nil {
-			return nil, err
-		}
-		a.Connectors = append(a.Connectors, "sql")
+	if err := a.ReloadConnectors(ctx); err != nil {
+		return nil, err
 	}
 
 	if a.profiles, err = agent.LoadProfiles(a.Path("agents.yaml")); err != nil {
@@ -324,7 +325,9 @@ func (a *App) Runtime(ctx context.Context, ws string) (*Runtime, error) {
 	if err := tools.RegisterBuiltins(rt.Tools, rt.KB, a.Loc); err != nil {
 		return nil, err
 	}
-	rt.Tools.Include(a.shared)
+	a.connMu.Lock()
+	rt.Tools.SetShared(a.shared)
+	a.connMu.Unlock()
 	for _, p := range a.profiles {
 		if _, err := rt.Prompts.Get(p.Prompt, ""); err != nil {
 			return nil, fmt.Errorf("智能体 %s 引用的提示词 %s 不存在", p.ID, p.Prompt)

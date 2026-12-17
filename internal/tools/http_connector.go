@@ -61,15 +61,26 @@ type ParamSpec struct {
 
 var reEnv = regexp.MustCompile(`\$\{([A-Z0-9_]+)(?::-([^${}]*))?\}`)
 
+// Lookup 返回变量值；第二个返回值为 false 表示没有这个变量。
+type Lookup func(name string) (string, bool)
+
 // ExpandEnv 展开 ${VAR} 与 ${VAR:-默认值}（默认值里可以再嵌套变量），密钥只放环境变量，不写进配置文件。
+// extra 里的变量优先，其次是进程环境变量。
 func ExpandEnv(s string, extra map[string]string) string {
+	return Expand(s, func(name string) (string, bool) {
+		if v, ok := extra[name]; ok {
+			return v, true
+		}
+		return os.LookupEnv(name)
+	})
+}
+
+// Expand 用 lookup 展开 ${VAR} 与 ${VAR:-默认值}。
+func Expand(s string, lookup Lookup) string {
 	for i := 0; i < 8; i++ {
 		next := reEnv.ReplaceAllStringFunc(s, func(m string) string {
 			g := reEnv.FindStringSubmatch(m)
-			v, ok := extra[g[1]]
-			if !ok {
-				v = os.Getenv(g[1])
-			}
+			v, _ := lookup(g[1])
 			if v == "" {
 				return g[2]
 			}
@@ -83,47 +94,126 @@ func ExpandEnv(s string, extra map[string]string) string {
 	return s
 }
 
+// ParseConnectors 解析 connectors.yaml 的内容。
+func ParseConnectors(data []byte) ([]HTTPConnector, error) {
+	var file ConnectorsFile
+	if err := yaml.Unmarshal(data, &file); err != nil {
+		return nil, err
+	}
+	return file.Connectors, nil
+}
+
+var reConnName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+
+// ParseConnector 解析单个连接器的定义（与 connectors.yaml 中 connectors 下的一项相同），并做基本检查。
+func ParseConnector(spec string) (HTTPConnector, error) {
+	var c HTTPConnector
+	dec := yaml.NewDecoder(strings.NewReader(spec))
+	dec.KnownFields(true)
+	if err := dec.Decode(&c); err != nil {
+		return c, fmt.Errorf("连接器定义不是合法的 YAML: %w", err)
+	}
+	if !reConnName.MatchString(c.Name) {
+		return c, errors.New("name 只能用小写字母、数字和下划线，并以字母开头（最多 32 个字符）")
+	}
+	if strings.TrimSpace(c.BaseURL) == "" {
+		return c, errors.New("缺少 base_url")
+	}
+	if len(c.Tools) == 0 {
+		return c, errors.New("至少要声明一个接口（tools）")
+	}
+	seen := map[string]bool{}
+	for _, t := range c.Tools {
+		if t.Name == "" || t.Path == "" {
+			return c, errors.New("每个接口都要有 name 和 path")
+		}
+		if seen[t.Name] {
+			return c, fmt.Errorf("接口 %s 重复", t.Name)
+		}
+		seen[t.Name] = true
+		switch t.Risk {
+		case "", RiskRead, RiskWrite, RiskDanger:
+		default:
+			return c, fmt.Errorf("接口 %s 的 risk 只能是 read、write 或 danger", t.Name)
+		}
+		switch strings.ToUpper(t.Method) {
+		case "", http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+		default:
+			return c, fmt.Errorf("接口 %s 的 method 不支持", t.Name)
+		}
+	}
+	return c, nil
+}
+
+// IsEnabled 判断连接器的 enabled 条件是否满足。
+func (c HTTPConnector) IsEnabled(lookup Lookup) bool {
+	return c.Enabled == "" || strings.TrimSpace(Expand(c.Enabled, lookup)) != ""
+}
+
+// Register 展开变量并把连接器的接口注册为工具，返回注册的工具名。
+func (c HTTPConnector) Register(r *Registry, lookup Lookup, client *http.Client) ([]string, error) {
+	if client == nil {
+		client = &http.Client{Timeout: 20 * time.Second}
+	}
+	base := strings.TrimRight(Expand(c.BaseURL, lookup), "/")
+	u, err := url.Parse(base)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, fmt.Errorf("连接器 %s 的 base_url 不合法: %q", c.Name, base)
+	}
+	headers := map[string]string{}
+	for k, v := range c.Headers {
+		if val := Expand(v, lookup); strings.TrimSpace(strings.TrimPrefix(val, "Bearer")) != "" {
+			headers[k] = val
+		}
+	}
+	timeout := 20 * time.Second
+	if d, err := time.ParseDuration(c.Timeout); err == nil && d > 0 {
+		timeout = d
+	}
+	var built []*Tool
+	for _, spec := range c.Tools {
+		tool, err := buildHTTPTool(c.Name, u, headers, timeout, spec, client)
+		if err != nil {
+			return nil, err
+		}
+		if _, dup := r.Get(tool.Spec.Name); dup {
+			return nil, fmt.Errorf("工具名 %s 已被其他连接器使用", tool.Spec.Name)
+		}
+		built = append(built, tool)
+	}
+	names := make([]string, 0, len(built))
+	for _, t := range built {
+		if err := r.Register(t); err != nil {
+			return nil, err
+		}
+		names = append(names, t.Spec.Name)
+	}
+	return names, nil
+}
+
 // LoadConnectors 读取 connectors.yaml 并注册为工具。vars 提供 SELF_URL 等内置变量。
 func LoadConnectors(r *Registry, path string, vars map[string]string, client *http.Client) ([]string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	var file ConnectorsFile
-	if err := yaml.Unmarshal(data, &file); err != nil {
+	conns, err := ParseConnectors(data)
+	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	if client == nil {
-		client = &http.Client{Timeout: 20 * time.Second}
+	lookup := func(name string) (string, bool) {
+		if v, ok := vars[name]; ok {
+			return v, true
+		}
+		return os.LookupEnv(name)
 	}
 	var loaded []string
-	for _, c := range file.Connectors {
-		if c.Enabled != "" && strings.TrimSpace(ExpandEnv(c.Enabled, vars)) == "" {
+	for _, c := range conns {
+		if !c.IsEnabled(lookup) {
 			continue
 		}
-		base := strings.TrimRight(ExpandEnv(c.BaseURL, vars), "/")
-		u, err := url.Parse(base)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return nil, fmt.Errorf("连接器 %s 的 base_url 不合法: %q", c.Name, base)
-		}
-		headers := map[string]string{}
-		for k, v := range c.Headers {
-			if val := ExpandEnv(v, vars); strings.TrimSpace(strings.TrimPrefix(val, "Bearer")) != "" {
-				headers[k] = val
-			}
-		}
-		timeout := 20 * time.Second
-		if d, err := time.ParseDuration(c.Timeout); err == nil && d > 0 {
-			timeout = d
-		}
-		for _, spec := range c.Tools {
-			tool, err := buildHTTPTool(c.Name, u, headers, timeout, spec, client)
-			if err != nil {
-				return nil, err
-			}
-			if err := r.Register(tool); err != nil {
-				return nil, err
-			}
+		if _, err := c.Register(r, lookup, client); err != nil {
+			return nil, err
 		}
 		loaded = append(loaded, c.Name)
 	}

@@ -39,7 +39,13 @@ func NewOpenAI(baseURL, apiKey, model, embedModel string, embedDim int) *OpenAI 
 	}
 }
 
-func (c *OpenAI) Name() string { return "openai:" + c.Model }
+func (c *OpenAI) Name() string {
+	if c.Model == "" && c.EmbedModel != "" {
+		// 只用作向量模型时，名字里带上模型和维度：换了向量模型，知识库索引就分开保存，不会混用
+		return fmt.Sprintf("openai-embed:%s:%d", c.EmbedModel, c.EmbedDim)
+	}
+	return "openai:" + c.Model
+}
 
 // ErrProvider 是模型服务返回的错误。
 type ErrProvider struct {

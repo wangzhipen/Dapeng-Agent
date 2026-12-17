@@ -8,6 +8,7 @@
 //	dapeng-agent eval [-set default] [-versions v1,v2] [-min-pass 0.8] [-out report.md]
 //	dapeng-agent retrieval [-set default] [-k 3]  对比三种检索策略
 //	dapeng-agent workflow <id> key=value ...    运行一个工作流
+//	dapeng-agent gen-key                        生成 SECRET_KEY（加密界面里保存的 API Key 和令牌）
 package main
 
 import (
@@ -30,6 +31,7 @@ import (
 	"github.com/wangzhipen/Dapeng-Agent/internal/audit"
 	"github.com/wangzhipen/Dapeng-Agent/internal/auth"
 	"github.com/wangzhipen/Dapeng-Agent/internal/eval"
+	"github.com/wangzhipen/Dapeng-Agent/internal/secret"
 	"github.com/wangzhipen/Dapeng-Agent/internal/server"
 	"github.com/wangzhipen/Dapeng-Agent/web"
 )
@@ -57,8 +59,10 @@ func main() {
 		err = runWorkflow(ctx, args)
 	case "user":
 		err = runUser(ctx, args)
+	case "gen-key":
+		fmt.Println(secret.NewKey())
 	case "help", "-h", "--help":
-		fmt.Println("用法: dapeng-agent [serve|ingest [-workspace id] <目录>|eval|retrieval|workflow [-workspace id] <id> k=v...|user create|reset-password|list]")
+		fmt.Println("用法: dapeng-agent [serve|ingest [-workspace id] <目录>|eval|retrieval|workflow [-workspace id] <id> k=v...|user create|reset-password|list|gen-key]")
 	default:
 		err = fmt.Errorf("未知命令 %q", cmd)
 	}
@@ -91,7 +95,7 @@ func serve(ctx context.Context) error {
 		defer cancel()
 		_ = srv.Shutdown(shut)
 	}()
-	slog.Info("Dapeng-Agent 已启动", "addr", "http://"+cfg.Addr, "model", a.Model.Name(), "kb", a.KB.Info(), "connectors", a.Connectors)
+	slog.Info("Dapeng-Agent 已启动", "addr", "http://"+cfg.Addr, "model", a.Model.Name(), "kb", a.KB.Info(), "connectors", a.Connectors())
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

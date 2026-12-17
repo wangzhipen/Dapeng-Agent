@@ -30,7 +30,7 @@ const PAGES: PageDef[] = [
   { id: 'observe', name: '运行监控', desc: '链路追踪 · 指标' },
   { id: 'members', name: '成员', desc: '角色 · 权限' },
   { id: 'audit', name: '审计日志', desc: '谁在何时做了什么', min: 'admin' },
-  { id: 'admin', name: '平台管理', desc: '用户 · 工作空间', super: true },
+  { id: 'admin', name: '平台管理', desc: '用户 · 空间 · 模型 · 连接器', super: true },
 ]
 
 function currentPage(): string {
@@ -187,7 +187,7 @@ function Shell({ me, reload }: { me: Me; reload: () => void }) {
               <div>
                 模型：<b>{info.model}</b>
               </div>
-              {info.mock && <div className="badge warn">演示模式（未配置模型密钥）</div>}
+              {info.mock && <div className="badge warn">演示模式（未配置模型）{me.user.superAdmin ? '：到 平台管理 → 模型 里配置' : '，请联系平台管理员配置'}</div>}
               <div>
                 知识库：{String(info.kb.documents ?? 0)} 篇 / {String(info.kb.chunks ?? 0)} 块
               </div>
