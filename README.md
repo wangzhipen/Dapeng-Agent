@@ -93,7 +93,7 @@ sequenceDiagram
 
 ### 方式一：本地运行（演示模式，不需要任何密钥）
 
-需要 Go 1.25+ 和 Node.js 20+。
+需要 Go 1.26+ 和 Node.js 20+。
 
 ```bash
 cd web && npm ci && npm run build && cd ..
