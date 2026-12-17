@@ -83,7 +83,8 @@ th { font-weight: 600; color: var(--muted); font-size: 12px; background: #fafafa
 tr.fail td { background: #fef2f2; }
 tr.selected td { background: var(--primary-soft); }
 tbody tr { cursor: default; }
-td.clip { max-width: 360px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; white-space: pre-wrap; }
+td.clip { max-width: 360px; }
+td.clip > div { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; white-space: pre-wrap; overflow-wrap: anywhere; }
 table.compare td:not(:first-child), table.compare th:not(:first-child) { text-align: center; }
 
 .tabs { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 8px; }
@@ -175,7 +176,7 @@ select { max-width: 100%; }
   .split { flex-direction: column; }
   .split > * { width: 100%; min-width: 0; }
   .list { width: 100%; }
-  .chat-page { height: auto; min-height: 80vh; }
+  .chat-page { height: auto; min-height: 80vh; flex-direction: column; }
   /* 宽表格在卡片里横向滚动，不把整页撑宽 */
   .main table { display: block; overflow-x: auto; max-width: 100%; }
   .tabs, .seg { flex-wrap: wrap; }
@@ -270,4 +271,34 @@ tr.dropped td { color: var(--muted); }
   .conv-toggle { display: block; flex: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .conv-list:not(.open) .conv-body { display: none; }
   .conv-body ul { max-height: 50vh; }
+}
+
+/* Markdown 渲染（回答、工作流输出） */
+.md { white-space: normal; line-height: 1.7; overflow-wrap: anywhere; }
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.md p { margin: 0 0 8px; }
+.md h3, .md h4, .md h5, .md h6 { margin: 12px 0 6px; line-height: 1.4; }
+.md h3 { font-size: 17px; }
+.md h4 { font-size: 15px; }
+.md h5, .md h6 { font-size: 14px; color: inherit; }
+.md ul, .md ol { margin: 0 0 8px; padding-left: 22px; }
+.md li { margin: 2px 0; }
+.md code { background: #f1f5f9; border-radius: 4px; padding: 1px 5px; font-size: 0.92em; }
+.md pre.md-code { margin: 6px 0 10px; max-height: 420px; }
+.md pre.md-code code { background: none; padding: 0; }
+.md blockquote { margin: 6px 0 10px; padding: 4px 12px; border-left: 3px solid var(--border); color: var(--muted); }
+.md hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
+.md .md-table { overflow-x: auto; margin: 6px 0 10px; }
+.md .md-table table { border-collapse: collapse; width: auto; min-width: 50%; font-size: 13px; }
+.md .md-table th, .md .md-table td { border: 1px solid var(--border); padding: 5px 9px; text-align: left; vertical-align: top; }
+.md .md-table th { background: #f8fafc; }
+.bubble.spaced { margin-top: 8px; }
+.output-md { background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 12px 16px; font-size: 14px; }
+
+/* 页头：右侧的下拉框再长也不能把标题挤成竖排 */
+@media (min-width: 761px) {
+  .page-head > div:first-child { flex: 1 1 220px; min-width: 0; }
+  .page-head > .row { flex: 0 1 auto; min-width: 0; flex-wrap: wrap; justify-content: flex-end; }
+  .page-head select { max-width: 300px; text-overflow: ellipsis; }
 }

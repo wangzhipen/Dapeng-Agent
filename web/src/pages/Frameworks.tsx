@@ -14,6 +14,7 @@ import {
   type RetrievalResult,
 } from '../api'
 import { useSession } from '../session'
+import Markdown, { plainText } from '../Markdown'
 import { MODE_NAME, RERANK_NAME, errText } from './knowledge/shared'
 import { MissTable, RetrievalTable } from './eval/results'
 
@@ -123,7 +124,7 @@ function Citations({ items }: { items: FwCitation[] }) {
           <tr key={c.n}>
             <td>[{c.n}]</td>
             <td className="small">{c.title || c.source}<div className="muted">{c.source}{c.heading ? ` · ${c.heading}` : ''}</div></td>
-            <td className="clip small">{c.text}</td>
+            <td className="clip small"><div>{plainText(c.text)}</div></td>
             <td className="small">{typeof c.score === 'number' ? c.score.toFixed(3) : '-'}</td>
           </tr>
         ))}
@@ -195,7 +196,7 @@ function AgentTab() {
               {run.usage.inputTokens + run.usage.outputTokens > 0 && ` · ${run.usage.inputTokens + run.usage.outputTokens} tokens`}
             </span>
           </div>
-          <div className="bubble" style={{ marginTop: 8 }}>{run.answer}</div>
+          <Markdown className="bubble spaced" text={run.answer} />
           {run.skippedTools.length > 0 && (
             <p className="muted small">这些工具会修改数据，没有交给 LangChain：{run.skippedTools.join('、')}。需要时请到「智能体对话」里操作。</p>
           )}
@@ -321,7 +322,7 @@ function QueryTab() {
             <h3 style={{ margin: 0 }}>回答</h3>
             <span className="muted small">{res.retriever} · {res.durationMs} ms</span>
           </div>
-          <div className="bubble" style={{ marginTop: 8 }}>{res.answer}</div>
+          <Markdown className="bubble spaced" text={res.answer} />
           <h4>检索到的资料</h4>
           <Citations items={res.citations} />
         </section>

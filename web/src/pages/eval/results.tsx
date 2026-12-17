@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { plainText } from '../../Markdown'
 import { chunkLabel, pct, type CaseResult, type ChunkingResult, type EvalSummary, type RetrievalResult } from '../../api'
 
 export const CHECK: Record<string, string> = {
@@ -103,7 +104,7 @@ export function CaseTable({ results }: { results: CaseResult[] }) {
               ))}
               {r.error && <div className="error small">{r.error}</div>}
             </td>
-            <td className="clip">{r.answer}</td>
+            <td className="clip"><div>{plainText(r.answer)}</div></td>
           </tr>
         ))}
       </tbody>

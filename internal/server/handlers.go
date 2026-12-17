@@ -61,7 +61,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request, c *call) {
 		writeErr(w, 500, errors.New("不支持流式输出"))
 		return
 	}
-	_, err := c.RT.Agent.Chat(r.Context(), agent.Input{Agent: req.Agent, Question: req.Question, History: req.History, PromptVersion: req.PromptVersion}, stream.send)
+	_, err := c.RT.Agent.Chat(c.toolCtx(r), agent.Input{Agent: req.Agent, Question: req.Question, History: req.History, PromptVersion: req.PromptVersion}, stream.send)
 	if err != nil && !errors.Is(err, context.Canceled) {
 		// 启动前的错误（参数不合法等）也通过 SSE 告诉前端
 		stream.send(agent.Event{Type: "error", Data: err.Error()})
@@ -90,7 +90,7 @@ func (s *Server) confirm(w http.ResponseWriter, r *http.Request, c *call) {
 		action = "tool.approve"
 	}
 	c.audit(s, r, action, r.PathValue("id"), "", nil)
-	if _, err := c.RT.Agent.Confirm(r.Context(), r.PathValue("id"), req.Approve, stream.send); err != nil && !errors.Is(err, context.Canceled) {
+	if _, err := c.RT.Agent.Confirm(c.toolCtx(r), r.PathValue("id"), req.Approve, stream.send); err != nil && !errors.Is(err, context.Canceled) {
 		stream.send(agent.Event{Type: "error", RunID: r.PathValue("id"), Data: err.Error()})
 	}
 }

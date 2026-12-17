@@ -1,0 +1,59 @@
+# Dapeng Agent __VERSION__ 部署文件：直接拉取已构建好的镜像，不需要源码。
+#   1. 把本文件和 env.example 放到同一个目录，复制 env.example 为 .env 并按需填写
+#      （至少填 ADMIN_PASSWORD；接真实大模型时填 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL）
+#   2. docker compose up -d
+#   3. 打开 http://127.0.0.1:8080 ，用 ADMIN_EMAIL / ADMIN_PASSWORD 登录
+# 对外提供服务时，在前面放一个 HTTPS 反向代理，并在 .env 里设 PUBLIC_URL 和 COOKIE_SECURE=true。
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: dapeng
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dapeng}
+      POSTGRES_DB: dapeng
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dapeng"]
+      interval: 5s
+      retries: 10
+
+  app:
+    image: ghcr.io/__OWNER__/dapeng-agent:__VERSION__
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgres://dapeng:${POSTGRES_PASSWORD:-dapeng}@db:5432/dapeng?sslmode=disable
+      PUBLIC_URL: ${PUBLIC_URL:-http://127.0.0.1:8080}
+      PY_AGENT_URL: http://agent-py:8090
+      PY_SERVICE_TOKEN: ${PY_SERVICE_TOKEN:-}
+      BACKUP_DIR: ${BACKUP_DIR:-/app/data/backups}
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - appdata:/app/data
+    depends_on:
+      db:
+        condition: service_healthy
+
+  agent-py:
+    image: ghcr.io/__OWNER__/dapeng-agent-py:__VERSION__
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DAPENG_URL: http://app:8080
+      PY_SERVICE_TOKEN: ${PY_SERVICE_TOKEN:-}
+    volumes:
+      - pyindex:/app/data
+    depends_on:
+      - app
+
+volumes:
+  pgdata:
+  appdata:
+  pyindex:

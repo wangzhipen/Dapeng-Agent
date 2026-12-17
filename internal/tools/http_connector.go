@@ -319,6 +319,11 @@ func buildHTTPTool(connector string, base *url.URL, headers map[string]string, t
 			if reader != nil {
 				req.Header.Set("Content-Type", "application/json")
 			}
+			if a, ok := ActorFrom(ctx); ok {
+				req.Header.Set("X-Dapeng-User", a.Email)
+				req.Header.Set("X-Dapeng-User-Name", url.QueryEscape(a.Name))
+				req.Header.Set("X-Dapeng-Workspace", a.Workspace)
+			}
 			for k, v := range headers {
 				req.Header.Set(k, v)
 			}

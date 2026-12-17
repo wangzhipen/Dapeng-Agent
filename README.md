@@ -128,6 +128,23 @@ docker compose logs app | grep 初始密码   # 没设 ADMIN_PASSWORD 时，从�
 # 打开 http://localhost:8080
 ```
 
+### 方式三：用发布版部署（给客户交付推荐这种）
+
+每个版本在 [Releases](https://github.com/wangzhipen/Dapeng-Agent/releases) 里提供：
+
+- `docker-compose.yml` + `env.example`：直接拉取 `ghcr.io/wangzhipen/dapeng-agent` 和 `dapeng-agent-py` 镜像（amd64 / arm64），不需要源码和编译环境。
+- Linux / macOS / Windows 的可执行文件压缩包，前端已内嵌，带配置文件和示例知识库，解压即可运行 `dapeng-agent serve`。
+- `SHA256SUMS.txt` 校验和。
+
+```bash
+mkdir dapeng && cd dapeng
+# 从 Release 页面下载 docker-compose.yml 和 env.example 到这个目录
+cp env.example .env    # 至少填 ADMIN_PASSWORD；接真实大模型时填 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL
+docker compose up -d
+```
+
+使用说明见 [`docs/user-guide.md`](docs/user-guide.md)，每个版本的改动见 [`CHANGELOG.md`](CHANGELOG.md)，整体验收结果见 [`docs/acceptance.md`](docs/acceptance.md)。
+
 compose 里还包含 LangChain / LlamaIndex 服务 `agent-py`（只在容器网络内可访问），打开「LangChain · LlamaIndex」页面即可使用，说明见 [`docs/frameworks.md`](docs/frameworks.md)。
 
 上线前请看 [`docs/deploy.md`](docs/deploy.md)：HTTPS 反向代理、升级和数据库迁移、定时备份与恢复、Prometheus 监控和告警、限流、数据保留，以及上线检查清单。
@@ -180,6 +197,8 @@ go run ./cmd/dapeng-agent gen-key   # 生成一个，写进 .env 的 SECRET_KEY=
 - 点「添加连接器」，按示例写接口定义（YAML，格式与 `connectors.yaml` 相同）；地址和令牌写成 `${变量名}`，在下面的「变量」里填写，令牌勾选「加密保存」。
 
 修改后立即生效，不用重启。界面添加的连接器只能引用界面里的变量，读不到服务器环境变量，避免把数据库地址之类的配置发到外部系统。`connectors.yaml` 由部署人员维护，可以引用环境变量；改了文件后在页面上点「重新加载」。
+
+对话里调用 HTTP 连接器时，平台会用请求头告诉业务系统是谁在操作：`X-Dapeng-User`（邮箱）、`X-Dapeng-User-Name`（姓名，URL 编码）、`X-Dapeng-Workspace`（工作空间），业务系统可以用来记录报修人、操作人。这只是告知身份，鉴权仍然用连接器里配置的令牌。
 
 ### 接入 Server-Planel 运维面板
 
@@ -336,7 +355,8 @@ knowledge/            示例知识库
 evals/                评测集
 agent-py/             Python 服务：LangChain 智能体、LlamaIndex 问答与本地索引、检索器对比
 scripts/ci/           CI 用的运维冒烟测试（升级、限流、监控、备份恢复）
-docs/                 评测报告、提效方案、完成情况、框架服务说明、部署与运维
+docs/                 使用手册、验收报告、评测报告、提效方案、完成情况、框架服务说明、部署与运维
+deploy/               发布版的镜像部署文件（发布时填入版本号）
 ```
 
 ## 安全

@@ -135,7 +135,7 @@ export default function DebugPanel({ cfg }: { cfg: KBConfigView | null }) {
                   <tr key={c.chunkId} className={c.finalRank ? '' : 'dropped'}>
                     <td><Rank n={c.finalRank} top={trace.topK} /></td>
                     <td>{c.title}<br /><small className="muted">{c.heading}</small></td>
-                    <td className="clip"><Highlight text={c.text} words={c.matched ?? []} /></td>
+                    <td className="clip"><div><Highlight text={c.text} words={c.matched ?? []} /></div></td>
                     <td><Rank n={c.vectorRank} top={trace.topK} /> <small>{c.vector.toFixed(3)}</small></td>
                     <td><Rank n={c.keywordRank} top={trace.topK} /> <small>{c.bm25.toFixed(2)}</small></td>
                     <td><Rank n={c.fusionRank} top={trace.topK} /><ScoreBar v={c.rrf} max={maxRRF} /></td>

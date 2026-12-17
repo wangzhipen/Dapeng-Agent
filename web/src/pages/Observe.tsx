@@ -52,7 +52,7 @@ export default function ObservePage() {
                 <tr key={t.id} className={sel?.id === t.id ? 'selected' : ''} onClick={() => setSel(t)}>
                   <td><small>{fmtTime(t.startedAt)}</small></td>
                   <td>{t.agent}</td>
-                  <td className="clip">{t.question}</td>
+                  <td className="clip"><div>{t.question}</div></td>
                   <td><span className={`status ${t.status}`}>{t.status}</span></td>
                   <td>{t.durationMs} ms</td>
                   <td>{t.feedback === 1 ? '👍' : t.feedback === -1 ? '👎' : ''}</td>

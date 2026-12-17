@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api, atLeast, stream, type AgentEvent, type Conversation, type Hit, type Profile, type PromptTemplate, type ToolInfo } from '../api'
 import { ConversationList } from './chat/Conversations'
 import { useSession } from '../session'
+import Markdown from '../Markdown'
 
 interface ToolStep {
   id: string
@@ -248,7 +249,7 @@ export default function ChatPage() {
                   ))}
                 </div>
               )}
-              {(m.content || m.role === 'user') && <div className="bubble">{m.content}</div>}
+              {(m.content || m.role === 'user') && (m.role === 'user' ? <div className="bubble">{m.content}</div> : <Markdown className="bubble" text={m.content} />)}
               {m.role === 'assistant' && !m.content && !m.error && !m.pending && busy && i === msgs.length - 1 && (
                 <div className="bubble muted">思考中…</div>
               )}

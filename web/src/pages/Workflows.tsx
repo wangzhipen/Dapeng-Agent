@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, atLeast, fmtTime, type Job, type WorkflowDef, type WorkflowRun } from '../api'
 import { useSession } from '../session'
+import Markdown from '../Markdown'
 
 const STATUS: Record<string, string> = {
   running: '运行中',
@@ -165,7 +166,7 @@ export default function WorkflowsPage() {
               {run.output !== undefined && run.output !== null && (
                 <>
                   <h4>最终输出</h4>
-                  <pre className="output">{show(run.output)}</pre>
+                  {typeof run.output === 'string' ? <Markdown className="output-md" text={run.output} /> : <pre className="output">{show(run.output)}</pre>}
                 </>
               )}
               {run.error && <p className="error">{run.error}</p>}

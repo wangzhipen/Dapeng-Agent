@@ -1,0 +1,140 @@
+name: 发布
+
+# 推送 v 开头的标签（例如 v1.0.0）时：
+#   1. 编译 Linux / macOS / Windows 的可执行文件（前端已内嵌），连同配置、示例知识库和文档打包；
+#   2. 构建两个镜像并推送到 GitHub 容器仓库：ghcr.io/<仓库所有者>/dapeng-agent 和 dapeng-agent-py；
+#   3. 创建 GitHub Release，说明取自 CHANGELOG.md 里对应版本的那一节。
+# 同一个标签还会触发「整体验收（真实模型）」。
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 要发布的标签（必须已经存在），例如 v1.0.0
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  binaries:
+    strategy:
+      matrix:
+        include:
+          - { goos: linux, goarch: amd64 }
+          - { goos: linux, goarch: arm64 }
+          - { goos: darwin, goarch: amd64 }
+          - { goos: darwin, goarch: arm64 }
+          - { goos: windows, goarch: amd64 }
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: 编译并打包
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
+        run: |
+          (cd web && npm ci --no-audit --no-fund && npm run build)
+          name="dapeng-agent-${TAG}-${GOOS}-${GOARCH}"
+          ext=""; [ "$GOOS" = windows ] && ext=".exe"
+          mkdir -p "dist/$name"
+          go build -trimpath -ldflags="-s -w -X github.com/wangzhipen/Dapeng-Agent/internal/app.Version=${TAG}" \
+            -o "dist/$name/dapeng-agent$ext" ./cmd/dapeng-agent
+          cp -r agents.yaml connectors.yaml .env.example prompts workflows knowledge evals README.md CHANGELOG.md "dist/$name/"
+          mkdir -p "dist/$name/docs" && cp docs/*.md "dist/$name/docs/"
+          cd dist
+          if [ "$GOOS" = windows ]; then zip -qr "$name.zip" "$name"; else tar czf "$name.tar.gz" "$name"; fi
+          rm -rf "$name"
+          ls -l
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/*
+
+  images:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: 镜像名（仓库所有者转小写）
+        run: echo "IMAGE=ghcr.io/$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')/dapeng-agent" >> "$GITHUB_ENV"
+      - name: 后端镜像（amd64 + arm64）
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          build-args: VERSION=${{ env.TAG }}
+          push: true
+          tags: ${{ env.IMAGE }}:${{ env.TAG }},${{ env.IMAGE }}:latest
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ env.TAG }}
+            org.opencontainers.image.description=Dapeng Agent 企业智能体平台
+      - name: LangChain / LlamaIndex 服务镜像（amd64 + arm64）
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: agent-py/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ env.IMAGE }}-py:${{ env.TAG }},${{ env.IMAGE }}-py:latest
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ env.TAG }}
+            org.opencontainers.image.description=Dapeng Agent 的 LangChain / LlamaIndex 服务
+
+  release:
+    needs: [binaries, images]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: 生成校验和与部署文件
+        run: |
+          owner=$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')
+          sed "s/__OWNER__/$owner/; s/__VERSION__/${TAG}/" deploy/docker-compose.yml > dist/docker-compose.yml
+          cp .env.example dist/env.example
+          (cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+      - name: 发布说明（取自 CHANGELOG.md）
+        run: |
+          ver="${TAG#v}"
+          awk -v v="$ver" '$0 ~ "^## \\[?"v"\\]?" {p=1; next} /^## / && p {exit} p' CHANGELOG.md > notes.md
+          [ -s notes.md ] || echo "见 CHANGELOG.md" > notes.md
+          cat notes.md
+      - name: 创建 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "$TAG" dist/* --title "Dapeng Agent ${TAG}" --notes-file notes.md --verify-tag
