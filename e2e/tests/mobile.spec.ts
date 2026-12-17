@@ -24,7 +24,9 @@ test('手机布局', async ({ page }, info) => {
   for (const [hash, heading] of PAGES) {
     await open(page, hash, heading)
     await shot(page, info, hash)
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+    // 手机浏览器会把过宽的页面整体缩小来适配，innerWidth 也会跟着变大，所以要跟设备宽度比
+    const width = page.viewportSize()!.width
+    const overflow = await page.evaluate((w) => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - w, width)
     expect.soft(overflow, `${heading} 页面在手机上横向溢出 ${overflow}px`).toBeLessThanOrEqual(1)
   }
   expect(errors, errors.join('\n')).toEqual([])

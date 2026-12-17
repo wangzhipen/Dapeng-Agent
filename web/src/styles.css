@@ -160,14 +160,25 @@ table.compare td:not(:first-child), table.compare th:not(:first-child) { text-al
   .stats { grid-template-columns: repeat(3, 1fr); }
   .chat-side { display: none; }
 }
+select { max-width: 100%; }
 @media (max-width: 760px) {
   .layout { flex-direction: column; }
-  .sidebar { width: 100%; height: auto; position: static; }
-  .sidebar nav { flex-direction: row; overflow-x: auto; }
+  .sidebar { width: 100%; height: auto; position: static; padding: 12px; gap: 10px; }
+  /* 手机上导航改成一行横向滑动，每项只显示名称，不再被压成竖排 */
+  .sidebar nav { flex-direction: row; overflow-x: auto; gap: 4px; padding-bottom: 4px; scrollbar-width: thin; }
+  .sidebar nav a { flex: 0 0 auto; white-space: nowrap; padding: 6px 10px; }
+  .sidebar nav a small { display: none; }
   .sidebar-info { display: none; }
+  .page { padding: 14px 12px; }
+  .page-head { flex-direction: column; gap: 10px; }
+  .page-head > * { max-width: 100%; }
   .split { flex-direction: column; }
+  .split > * { width: 100%; min-width: 0; }
   .list { width: 100%; }
   .chat-page { height: auto; min-height: 80vh; }
+  /* 宽表格在卡片里横向滚动，不把整页撑宽 */
+  .main table { display: block; overflow-x: auto; max-width: 100%; }
+  .tabs, .seg { flex-wrap: wrap; }
 }
 
 /* 登录、空间切换、账号 */
