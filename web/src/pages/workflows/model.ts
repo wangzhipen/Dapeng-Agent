@@ -228,6 +228,17 @@ export function insertStep(d: WorkflowDef, type: string, after: string | null, a
   if (at && !after) {
     return [{ ...d, steps: [...steps, step] }, id]
   }
+  if (prev && prev.type === 'end' && step.type !== 'end') {
+    // 选中的是结束节点：新节点插到它前面，原来连到结束的线改连新节点
+    step.position = { ...(prev.position ?? base) }
+    if (step.type === 'condition') step.then = prev.id
+    else step.next = prev.id
+    const to = (v?: string) => (v === prev.id ? id : v)
+    steps = steps.map((s) => (s.type === 'end' ? s : { ...s, next: to(s.next), then: to(s.then), else: to(s.else) }))
+    steps = shiftBelow(steps, step.position.y, id)
+    steps.splice(steps.findIndex((s) => s.id === prev.id), 0, step)
+    return [{ ...d, steps }, id]
+  }
   if (prev && prev.type !== 'condition' && prev.type !== 'end') {
     if (step.type !== 'condition' && step.type !== 'end') step.next = prev.next ?? ''
     else if (step.type === 'condition') step.then = prev.next ?? ''
@@ -293,8 +304,9 @@ export function refsFor(d: WorkflowDef, id: string | null, inLoop = false): stri
   return out
 }
 
+/** 空白流程：只有一个结束节点，保证新建后就是一个能保存的完整流程。 */
 export function blank(id: string, name: string): WorkflowDef {
-  return { id, name, description: '', inputs: [], steps: [] }
+  return { id, name, description: '', inputs: [], steps: [{ id: 'end1', name: '结束', type: 'end', output: '' }] }
 }
 
 /** 定时规则的三种写法。 */

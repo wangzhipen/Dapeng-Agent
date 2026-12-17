@@ -142,9 +142,12 @@ test('完整功能巡检', async ({ page }, info) => {
     await page.getByLabel('流程 ID').fill(id)
     await page.getByRole('button', { name: '创建', exact: true }).click()
     await expect(page.locator('.wf-title')).toContainText(id)
+    // 空白流程自带一个结束节点；选中它时添加的节点会插到它前面
+    await expect(page.locator('.wf-canvas .wf-node')).toHaveCount(2)
+    await page.locator('.wf-canvas .wf-node', { hasText: '结束' }).click()
     await page.locator('.wf-palette').getByRole('button', { name: '代码' }).click()
     await page.getByLabel('代码').fill('return [1, 2, 3].map((x) => x * 2)')
-    await page.locator('.wf-palette').getByRole('button', { name: '结束' }).click()
+    await page.locator('.wf-canvas .wf-node', { hasText: '结束' }).click()
     await page.locator('.wf-inspector').getByLabel('流程结果').fill('{{steps.code1}}')
     await expect(page.locator('.wf-canvas .wf-node')).toHaveCount(3)
     await page.getByRole('button', { name: '运行', exact: true }).click()
