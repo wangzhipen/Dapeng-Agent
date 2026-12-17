@@ -245,6 +245,19 @@ jobs:
       - name: 浏览器端到端测试
         working-directory: e2e
         run: npx playwright test
+      - name: 失败时打印页面结构
+        if: failure()
+        working-directory: e2e
+        run: find test-results -name error-context.md -exec sh -c 'echo "=== $1"; cat "$1"' _ {} \; || true
+      - name: 截图打包进日志（构建产物下载不方便时用）
+        if: always()
+        working-directory: e2e
+        run: |
+          test -d screenshots || test -d test-results || exit 0
+          mkdir -p screenshots
+          echo "::group::截图（tar.gz + base64）"
+          echo "SHOTS-BEGIN"; tar czf - screenshots $(find test-results -name "*.png" 2>/dev/null) | base64 -w 0; echo; echo "SHOTS-END"
+          echo "::endgroup::"
       - name: 上传截图和报告
         if: always()
         uses: actions/upload-artifact@v4

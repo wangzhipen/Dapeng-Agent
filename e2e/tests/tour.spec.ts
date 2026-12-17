@@ -1,5 +1,12 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Locator } from '@playwright/test'
 import { login, open, REAL, shot, tab, watchErrors } from './helpers'
+
+// 等一条助手消息结束：要么显示用时（成功），要么显示错误；出错时把错误内容带进失败信息。
+async function finished(answer: Locator) {
+  await expect(answer.locator('.meta, .bubble.error').first()).toBeVisible()
+  const err = answer.locator('.bubble.error')
+  if (await err.count()) throw new Error(`对话出错：${await err.first().innerText()}`)
+}
 
 // 按客户的使用顺序走一遍所有功能：每一步都真的点按钮、等结果，并截图。
 // 演示模式（CI）和真实模型（验收）共用这一份；依赖模型措辞的检查用 expect.soft，
@@ -20,7 +27,7 @@ test('完整功能巡检', async ({ page }, info) => {
     await page.locator('.composer textarea').fill('出差住酒店一晚最多能报多少？')
     await page.getByRole('button', { name: '发送' }).click()
     const answer = page.locator('.msg.assistant').last()
-    await expect(answer.locator('.meta')).toBeVisible()
+    await finished(answer)
     await expect.soft(answer.locator('.bubble').first()).toContainText('500')
     await expect.soft(answer.locator('.citations details').first()).toBeVisible()
     await shot(page, info, '02-chat-rag')
@@ -32,12 +39,12 @@ test('完整功能巡检', async ({ page }, info) => {
     await page.getByRole('button', { name: '发送' }).click()
     const answer = page.locator('.msg.assistant').last()
     const confirm = answer.getByRole('button', { name: '确认执行' })
-    const done = answer.locator('.meta')
-    await expect(confirm.or(done)).toBeVisible()
+    const done = answer.locator('.meta, .bubble.error')
+    await expect(confirm.or(done).first()).toBeVisible()
     if (await confirm.isVisible()) {
       await shot(page, info, '03-chat-confirm')
       await confirm.click()
-      await expect(page.locator('.msg.assistant').last().locator('.meta')).toBeVisible()
+      await finished(page.locator('.msg.assistant').last())
       await expect.soft(page.locator('.tool-step').filter({ hasText: 'create_ticket' }).first()).toContainText('完成')
     } else {
       expect.soft(false, '模型没有调用创建工单的工具').toBe(true)

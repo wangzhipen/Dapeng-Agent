@@ -40,5 +40,5 @@ export async function shot(page: Page, info: TestInfo, name: string) {
   const dir = path.join(SHOTS, info.project.name)
   fs.mkdirSync(dir, { recursive: true })
   await page.waitForLoadState('networkidle').catch(() => {})
-  await page.screenshot({ path: path.join(dir, `${name}.png`), fullPage: true })
+  await page.screenshot({ path: path.join(dir, `${name}.jpg`), fullPage: true, type: 'jpeg', quality: 70 })
 }
