@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, fmtTime, pct, type Metrics, type TraceRecord } from '../api'
+import Markdown from '../Markdown'
 
 export default function ObservePage() {
   const [m, setM] = useState<Metrics | null>(null)
@@ -98,7 +99,7 @@ export default function ObservePage() {
                 </details>
               ))}
               <p><b>答：</b></p>
-              <pre className="output">{sel.answer || sel.error}</pre>
+              {sel.answer ? <Markdown className="output-md" text={sel.answer} /> : <pre className="output error">{sel.error}</pre>}
             </>
           )}
         </section>

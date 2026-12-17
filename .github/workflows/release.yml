@@ -1,6 +1,6 @@
 name: 发布
 
-# 推送 v 开头的标签（例如 v1.0.0）时：
+# 推送 v 开头的标签（例如 v1.0.0），或在 GitHub 网页上用新标签发布一个 Release 时：
 #   1. 编译 Linux / macOS / Windows 的可执行文件（前端已内嵌），连同配置、示例知识库和文档打包；
 #   2. 构建两个镜像并推送到 GitHub 容器仓库：ghcr.io/<仓库所有者>/dapeng-agent 和 dapeng-agent-py；
 #   3. 创建 GitHub Release，说明取自 CHANGELOG.md 里对应版本的那一节。
@@ -134,7 +134,15 @@ jobs:
           awk -v v="$ver" '$0 ~ "^## \\[?"v"\\]?" {p=1; next} /^## / && p {exit} p' CHANGELOG.md > notes.md
           [ -s notes.md ] || echo "见 CHANGELOG.md" > notes.md
           cat notes.md
-      - name: 创建 Release
+      - name: 创建或补全 Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release create "$TAG" dist/* --title "Dapeng Agent ${TAG}" --notes-file notes.md --verify-tag
+        # 如果有人先在 GitHub 网页上建好了这个版本的 Release（会同时建标签），
+        # 这里就把文件和说明补上去，而不是报“已存在”失败。
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+            gh release edit "$TAG" --title "Dapeng Agent ${TAG}" --notes-file notes.md
+          else
+            gh release create "$TAG" dist/* --title "Dapeng Agent ${TAG}" --notes-file notes.md --verify-tag
+          fi
