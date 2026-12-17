@@ -232,6 +232,8 @@ jobs:
           (cd web && npm ci --no-audit --no-fund && npm run build)
           go build -o dapeng-agent ./cmd/dapeng-agent
           pip install -r agent-py/requirements.txt
+      - name: 安装 pdftotext（测试里会上传 PDF）
+        run: sudo apt-get update -q && sudo apt-get install -y -q poppler-utils
       - name: 启动服务（演示模式 + PostgreSQL + 框架服务）
         run: |
           LLM_MODE=mock EMBED_DIM=512 DATABASE_URL=postgres://dapeng:dapeng@localhost:5432/dapeng?sslmode=disable \
