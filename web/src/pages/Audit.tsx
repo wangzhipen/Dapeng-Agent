@@ -89,8 +89,8 @@ export function AuditLog({ path }: { path: string }) {
                 <td><small>{fmtTime(e.time)}</small></td>
                 <td><small>{e.actor}</small></td>
                 <td>{actionName[e.action] ?? e.action}</td>
-                <td className="clip">{e.target}</td>
-                <td className="clip"><small>{e.detail}</small></td>
+                <td className="clip"><div>{e.target}</div></td>
+                <td className="clip"><div><small>{e.detail}</small></div></td>
                 <td><span className={`chip ${e.result === 'ok' ? 'ok' : 'bad'}`}>{resultName[e.result] ?? e.result}</span></td>
                 <td><small className="muted">{e.ip}</small></td>
               </tr>

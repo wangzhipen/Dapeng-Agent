@@ -83,7 +83,8 @@ th { font-weight: 600; color: var(--muted); font-size: 12px; background: #fafafa
 tr.fail td { background: #fef2f2; }
 tr.selected td { background: var(--primary-soft); }
 tbody tr { cursor: default; }
-td.clip { max-width: 360px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; white-space: pre-wrap; }
+td.clip { max-width: 360px; }
+td.clip > div { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; white-space: pre-wrap; overflow-wrap: anywhere; }
 table.compare td:not(:first-child), table.compare th:not(:first-child) { text-align: center; }
 
 .tabs { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 8px; }
@@ -175,7 +176,7 @@ select { max-width: 100%; }
   .split { flex-direction: column; }
   .split > * { width: 100%; min-width: 0; }
   .list { width: 100%; }
-  .chat-page { height: auto; min-height: 80vh; }
+  .chat-page { height: auto; min-height: 80vh; flex-direction: column; }
   /* 宽表格在卡片里横向滚动，不把整页撑宽 */
   .main table { display: block; overflow-x: auto; max-width: 100%; }
   .tabs, .seg { flex-wrap: wrap; }

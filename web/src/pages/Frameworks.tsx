@@ -14,7 +14,7 @@ import {
   type RetrievalResult,
 } from '../api'
 import { useSession } from '../session'
-import Markdown from '../Markdown'
+import Markdown, { plainText } from '../Markdown'
 import { MODE_NAME, RERANK_NAME, errText } from './knowledge/shared'
 import { MissTable, RetrievalTable } from './eval/results'
 
@@ -124,7 +124,7 @@ function Citations({ items }: { items: FwCitation[] }) {
           <tr key={c.n}>
             <td>[{c.n}]</td>
             <td className="small">{c.title || c.source}<div className="muted">{c.source}{c.heading ? ` · ${c.heading}` : ''}</div></td>
-            <td className="clip small">{c.text}</td>
+            <td className="clip small"><div>{plainText(c.text)}</div></td>
             <td className="small">{typeof c.score === 'number' ? c.score.toFixed(3) : '-'}</td>
           </tr>
         ))}

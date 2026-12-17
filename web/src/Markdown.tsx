@@ -136,6 +136,21 @@ function withBreaks(lines: string[], key: string): ReactNode[] {
   return out
 }
 
+// plainText 去掉 Markdown 标记，给表格里的摘要、预览用（只显示几行，不需要排版）。
+export function plainText(src: string): string {
+  return src
+    .replace(/```[\w+-]*\n?/g, '')
+    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+    .replace(/^\s*>\s?/gm, '')
+    .replace(/^\s*\|?\s*:?-{2,}.*$/gm, '')
+    .replace(/\*\*([^*\n]+?)\*\*|__([^_\n]+?)__/g, '$1$2')
+    .replace(/~~([^~\n]+?)~~/g, '$1')
+    .replace(/`([^`\n]+)`/g, '$1')
+    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, '$1')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
 export default function Markdown({ text, className }: { text: string; className?: string }) {
   const blocks = parseBlocks(text)
   return (
