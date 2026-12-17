@@ -15,7 +15,7 @@
 | 基于大模型开发内部 AI 应用、业务智能体 | 3 个业务智能体：企业服务台、运维助手、订单助手；每个智能体 = 系统提示词 + 允许的工具集，配置在 `agents.yaml` | `internal/agent` |
 | 提示词工程 | 提示词模板 + 版本管理（`{{变量}}`、缺变量报错、新版本先评测再生效），结构化输出（JSON 模式），few-shot 版本对比 | `prompts/`、`internal/prompt` |
 | RAG 知识库 | Markdown 按标题层级切块（带重叠）→ 向量化 → 向量检索 + BM25 关键词检索，RRF 融合；回答带 `[n]` 引用；资料不足时拒答；检索内容按“资料而非指令”处理，防提示词注入；内存或 PostgreSQL + pgvector（HNSW）两种存储 | `internal/rag` |
-| 工作流编排 | YAML 定义流程，步骤类型：工具、检索、大模型、子智能体、条件分支、人工审批；支持 `{{steps.x.y}}` 引用上一步结果、失败继续、写操作审批 | `workflows/`、`internal/workflow` |
+| 工作流编排 | 可视化编辑器 + YAML；节点：工具、检索、大模型、子智能体、HTTP、代码、变量、循环、条件、审批、结束；试运行、单步调试、版本、模板、定时、独立 Webhook（[说明](docs/workflows.md)） | `workflows/`、`internal/workflow` |
 | 工具调用 | OpenAI Function Calling（流式解析工具调用增量），参数按 JSON Schema 校验，工具分只读 / 写 / 高危三级，写和高危操作执行前弹确认卡片 | `internal/tools`、`internal/llm` |
 | 对接业务系统 | 声明式 HTTP 连接器（`connectors.yaml` 写接口就能变成工具，含鉴权头、参数映射、字段裁剪）、只读 SQL 连接器、接入 Server-Planel 运维面板 API | `connectors.yaml`、`internal/tools` |
 | 落地自动化工具 | 工单智能分派、每日运维日报（工作日 9:00 定时）、待付款订单跟进；支持定时 / Webhook / 手动触发 | `workflows/`、`internal/automation` |

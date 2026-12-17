@@ -298,14 +298,30 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 		return nil, err
 	}
 
+	for id, d := range a.defs {
+		if d.Schedule == "" {
+			continue
+		}
+		if _, err := automation.Parse(d.Schedule); err != nil {
+			return nil, fmt.Errorf("工作流 %s: %w", id, err)
+		}
+	}
+	// 定时任务覆盖所有工作空间：每个空间的运行环境创建时登记进来
+	a.Scheduler = automation.NewScheduler(loc)
+
 	def, err := a.Runtime(ctx, auth.DefaultWorkspace)
 	if err != nil {
 		return nil, err
 	}
 	a.KB, a.Tools, a.Prompts, a.Traces, a.Agent, a.Workflows = def.KB, def.Tools, def.Prompts, def.Traces, def.Agent, def.Workflows
-	// 定时任务在默认空间里运行
-	if a.Scheduler, err = automation.New(def.Workflows, loc); err != nil {
-		return nil, err
+	// 其它空间也提前加载，这样它们的定时流程在服务启动后就会运行
+	for _, w := range a.Auth.Workspaces() {
+		if w.ID == auth.DefaultWorkspace {
+			continue
+		}
+		if _, err := a.Runtime(ctx, w.ID); err != nil {
+			slog.Warn("加载工作空间失败，它的定时流程暂不运行", "workspace", w.ID, "err", err)
+		}
 	}
 	ok = true
 	return a, nil
@@ -365,7 +381,13 @@ func (a *App) Runtime(ctx context.Context, ws string) (*Runtime, error) {
 		return nil, err
 	}
 	rt.Workflows.Tools, rt.Workflows.KB, rt.Workflows.Model, rt.Workflows.Prompts, rt.Workflows.Agent, rt.Workflows.Traces = rt.Tools, rt.KB, a.Model, rt.Prompts, rt.Agent, rt.Traces
+	if err := rt.Workflows.AttachStore(ctx, store.Of(a.Store, "workflow_def", ws), store.Of(a.Store, "workflow_def_version", ws), store.Of(a.Store, "workflow_hook", ws)); err != nil {
+		return nil, fmt.Errorf("读取工作流定义: %w", err)
+	}
 	a.runtimes[ws] = rt
+	if a.Scheduler != nil {
+		a.Scheduler.Register(ws, rt.Workflows)
+	}
 	return rt, nil
 }
 
@@ -381,6 +403,9 @@ func (a *App) DeleteWorkspace(ctx context.Context, ws string) error {
 	a.mu.Lock()
 	delete(a.runtimes, ws)
 	a.mu.Unlock()
+	if a.Scheduler != nil {
+		a.Scheduler.Unregister(ws)
+	}
 	if pg, ok := rt.kbStore.(*rag.PGStore); ok {
 		if err := pg.DeleteAll(ctx); err != nil {
 			return err
