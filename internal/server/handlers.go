@@ -283,34 +283,40 @@ func (s *Server) workflowApprove(w http.ResponseWriter, r *http.Request, c *call
 	writeJSON(w, 200, run)
 }
 
-// hook 让业务系统用事件触发工作流（例如工单系统新建工单时回调）。必须配置 HOOK_TOKEN 才启用。
+// hook 让业务系统用事件触发工作流（例如工单系统新建工单时回调）。
+// 令牌可以是流程自己的 Webhook 令牌（在编辑器里生成），也可以是全局 HOOK_TOKEN（能触发所有流程）。
 func (s *Server) hook(w http.ResponseWriter, r *http.Request) {
-	token := s.App.Cfg.HookToken
-	if token == "" {
-		writeErr(w, 404, errors.New("Webhook 未启用（设置 HOOK_TOKEN 后启用）"))
-		return
-	}
-	if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Hook-Token")), []byte(token)) != 1 {
-		writeErr(w, 401, errors.New("Webhook 令牌不正确"))
-		return
-	}
-	var inputs map[string]string
-	if err := decode(r, &inputs); err != nil {
-		writeErr(w, 400, err)
-		return
-	}
 	ws := r.URL.Query().Get("workspace")
 	if ws == "" {
 		ws = auth.DefaultWorkspace
 	}
-	if _, ok := s.App.Auth.Workspace(ws); !ok {
-		writeErr(w, 404, errors.New("工作空间不存在"))
+	given := r.Header.Get("X-Hook-Token")
+	if given == "" {
+		if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
+			given = strings.TrimPrefix(h, "Bearer ")
+		}
+	}
+	if _, ok := s.App.Auth.Workspace(ws); !ok || given == "" {
+		writeErr(w, 401, errors.New("Webhook 令牌不正确"))
 		return
 	}
 	rt, err := s.App.Runtime(r.Context(), ws)
 	if err != nil {
 		authErr(w, err)
 		return
+	}
+	global := s.App.Cfg.HookToken
+	okGlobal := global != "" && subtle.ConstantTimeCompare([]byte(given), []byte(global)) == 1
+	if !okGlobal && !rt.Workflows.CheckWebhook(r.PathValue("id"), given) {
+		writeErr(w, 401, errors.New("Webhook 令牌不正确"))
+		return
+	}
+	var inputs map[string]string
+	if r.ContentLength != 0 {
+		if err := decode(r, &inputs); err != nil {
+			writeErr(w, 400, err)
+			return
+		}
 	}
 	run, err := rt.Workflows.Start(r.Context(), r.PathValue("id"), inputs, "webhook")
 	s.App.Audit.Write(r.Context(), audit.Entry{Workspace: ws, ActorID: "webhook", Actor: "webhook", Action: "workflow.webhook", Target: r.PathValue("id"), IP: clientIP(r), Result: resultOf(err)})
@@ -372,11 +378,11 @@ func resultOf(err error) string {
 	return "ok"
 }
 
-// jobs 返回定时任务。定时任务运行在默认空间，其他空间看到的是空列表。
+// jobs 返回本空间的定时任务。
 func (s *Server) jobs(w http.ResponseWriter, r *http.Request, c *call) {
-	if c.WS != auth.DefaultWorkspace || s.App.Scheduler == nil {
+	if s.App.Scheduler == nil {
 		writeJSON(w, 200, []any{})
 		return
 	}
-	writeJSON(w, 200, s.App.Scheduler.Jobs())
+	writeJSON(w, 200, s.App.Scheduler.JobsOf(c.WS))
 }

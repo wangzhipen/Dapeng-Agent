@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -165,8 +166,29 @@ func (s *Server) Handler() http.Handler {
 
 	// 工作流和自动化
 	ws("GET /api/workflows", v, func(w http.ResponseWriter, r *http.Request, c *call) { writeJSON(w, 200, c.RT.Workflows.List()) })
+	ws("GET /api/workflow-templates", v, func(w http.ResponseWriter, r *http.Request, c *call) { writeJSON(w, 200, c.RT.Workflows.Templates()) })
+	ws("POST /api/workflows", m, s.workflowCreate)
+	ws("POST /api/workflows/validate", v, s.workflowValidate)
+	ws("POST /api/workflows/test-run", m, s.workflowTestRun)
+	ws("POST /api/workflows/debug-step", m, s.workflowDebugStep)
+	ws("POST /api/workflows/parse-yaml", v, s.workflowParseYAML)
+	ws("GET /api/workflows/{id}", v, s.workflowDef)
+	ws("PUT /api/workflows/{id}", m, s.workflowUpdate)
+	ws("DELETE /api/workflows/{id}", a, s.workflowDelete)
+	ws("GET /api/workflows/{id}/yaml", v, s.workflowExportYAML)
+	ws("GET /api/workflows/{id}/versions", v, s.workflowVersions)
+	ws("GET /api/workflows/{id}/versions/{v}", v, s.workflowVersion)
+	ws("POST /api/workflows/{id}/versions/{v}/restore", m, s.workflowRestore)
+	ws("POST /api/workflows/{id}/webhook", a, s.workflowWebhookOn)
+	ws("DELETE /api/workflows/{id}/webhook", a, s.workflowWebhookOff)
 	ws("POST /api/workflows/{id}/run", m, s.workflowRun)
-	ws("GET /api/workflow-runs", v, func(w http.ResponseWriter, r *http.Request, c *call) { writeJSON(w, 200, c.RT.Workflows.Runs(50)) })
+	ws("GET /api/workflow-runs", v, func(w http.ResponseWriter, r *http.Request, c *call) {
+		limit := 50
+		if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 && n <= 300 {
+			limit = n
+		}
+		writeJSON(w, 200, c.RT.Workflows.RunsOf(r.URL.Query().Get("workflow"), limit))
+	})
 	ws("GET /api/workflow-runs/{id}", v, s.workflowGet)
 	ws("POST /api/workflow-runs/{id}/approve", m, s.workflowApprove)
 	ws("GET /api/automation/jobs", v, s.jobs)

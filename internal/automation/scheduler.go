@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -65,59 +66,132 @@ func (s Schedule) Next(after time.Time) time.Time {
 
 // Job 是一个定时任务。
 type Job struct {
-	Workflow string    `json:"workflow"`
-	Spec     string    `json:"schedule"`
-	NextRun  time.Time `json:"nextRun"`
-	LastRun  string    `json:"lastRun,omitempty"`
-	LastErr  string    `json:"lastError,omitempty"`
-	sched    Schedule
-	inputs   map[string]string
+	Workspace string     `json:"workspace,omitempty"`
+	Workflow  string     `json:"workflow"`
+	Name      string     `json:"name,omitempty"`
+	Spec      string     `json:"schedule"`
+	NextRun   time.Time  `json:"nextRun"`
+	LastRun   string     `json:"lastRun,omitempty"`
+	LastAt    *time.Time `json:"lastAt,omitempty"`
+	LastErr   string     `json:"lastError,omitempty"`
+	Error     string     `json:"error,omitempty"` // 定时规则写错时的原因
+	sched     Schedule
+	inputs    map[string]string
+	engine    *workflow.Engine
 }
 
-// Scheduler 按时触发工作流。
+// Scheduler 按时触发各工作空间的工作流。流程的定时规则改了以后，下一次检查时自动生效。
 type Scheduler struct {
-	engine *workflow.Engine
-	loc    *time.Location
-	mu     sync.Mutex
-	jobs   []*Job
-	now    func() time.Time
+	loc     *time.Location
+	mu      sync.Mutex
+	engines map[string]*workflow.Engine // 工作空间 → 引擎
+	jobs    map[string]*Job             // 工作空间/流程 → 任务
+	now     func() time.Time
 }
 
-// New 从工作流定义里的 schedule 字段建立定时任务。
-func New(engine *workflow.Engine, loc *time.Location) (*Scheduler, error) {
+// NewScheduler 创建空的调度器，用 Register 加入各工作空间的引擎。
+func NewScheduler(loc *time.Location) *Scheduler {
 	if loc == nil {
 		loc = time.Local
 	}
-	s := &Scheduler{engine: engine, loc: loc, now: time.Now}
+	return &Scheduler{loc: loc, engines: map[string]*workflow.Engine{}, jobs: map[string]*Job{}, now: time.Now}
+}
+
+// New 用一个引擎建立调度器（单空间，命令行和测试用）。定时规则写错时返回错误。
+func New(engine *workflow.Engine, loc *time.Location) (*Scheduler, error) {
+	s := NewScheduler(loc)
 	for _, d := range engine.List() {
 		if d.Schedule == "" {
 			continue
 		}
-		sched, err := Parse(d.Schedule)
-		if err != nil {
+		if _, err := Parse(d.Schedule); err != nil {
 			return nil, fmt.Errorf("工作流 %s: %w", d.ID, err)
 		}
-		s.jobs = append(s.jobs, &Job{Workflow: d.ID, Spec: d.Schedule, sched: sched, inputs: d.ScheduleInputs, NextRun: sched.Next(s.now().In(loc))})
 	}
+	s.Register("", engine)
 	return s, nil
 }
 
-// Jobs 返回定时任务状态。
-func (s *Scheduler) Jobs() []Job {
+// Register 加入（或替换）一个工作空间的引擎。
+func (s *Scheduler) Register(ws string, engine *workflow.Engine) {
+	s.mu.Lock()
+	s.engines[ws] = engine
+	s.mu.Unlock()
+	s.Sync()
+}
+
+// Unregister 移除一个工作空间（空间被删除时）。
+func (s *Scheduler) Unregister(ws string) {
+	s.mu.Lock()
+	delete(s.engines, ws)
+	s.mu.Unlock()
+	s.Sync()
+}
+
+// Sync 按各引擎当前的流程定义重建任务表：新加的定时开始计时，删掉或关闭的移除，规则改了的重新计算下次时间。
+func (s *Scheduler) Sync() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := make([]Job, len(s.jobs))
-	for i, j := range s.jobs {
-		out[i] = *j
+	now := s.now().In(s.loc)
+	seen := map[string]bool{}
+	for ws, eng := range s.engines {
+		for _, d := range eng.List() {
+			if strings.TrimSpace(d.Schedule) == "" {
+				continue
+			}
+			key := ws + "/" + d.ID
+			seen[key] = true
+			j, ok := s.jobs[key]
+			if ok && j.Spec == d.Schedule && j.engine == eng {
+				j.Name, j.inputs = d.Name, d.ScheduleInputs
+				continue
+			}
+			nj := &Job{Workspace: ws, Workflow: d.ID, Name: d.Name, Spec: d.Schedule, inputs: d.ScheduleInputs, engine: eng}
+			if ok {
+				nj.LastRun, nj.LastAt, nj.LastErr = j.LastRun, j.LastAt, j.LastErr
+			}
+			sched, err := Parse(d.Schedule)
+			if err != nil {
+				nj.Error = err.Error()
+			} else {
+				nj.sched = sched
+				nj.NextRun = sched.Next(now)
+			}
+			s.jobs[key] = nj
+		}
 	}
+	for k := range s.jobs {
+		if !seen[k] {
+			delete(s.jobs, k)
+		}
+	}
+}
+
+// Jobs 返回全部定时任务状态（按工作空间、流程排序）。
+func (s *Scheduler) Jobs() []Job { return s.JobsOf("*") }
+
+// JobsOf 返回某个工作空间的定时任务；ws 为 "*" 时返回全部。
+func (s *Scheduler) JobsOf(ws string) []Job {
+	s.Sync()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []Job{}
+	for _, j := range s.jobs {
+		if ws == "*" || j.Workspace == ws {
+			out = append(out, *j)
+		}
+	}
+	sort.Slice(out, func(i, k int) bool {
+		if out[i].Workspace != out[k].Workspace {
+			return out[i].Workspace < out[k].Workspace
+		}
+		return out[i].Workflow < out[k].Workflow
+	})
 	return out
 }
 
 // Start 每 30 秒检查一次到期任务，直到 ctx 结束。
 func (s *Scheduler) Start(ctx context.Context) {
-	if len(s.jobs) == 0 {
-		return
-	}
 	ticker := time.NewTicker(30 * time.Second)
 	go func() {
 		defer ticker.Stop()
@@ -134,11 +208,12 @@ func (s *Scheduler) Start(ctx context.Context) {
 
 // Tick 运行所有到期任务（导出便于测试）。
 func (s *Scheduler) Tick(ctx context.Context) {
+	s.Sync()
 	now := s.now().In(s.loc)
 	s.mu.Lock()
 	var due []*Job
 	for _, j := range s.jobs {
-		if !now.Before(j.NextRun) {
+		if j.Error == "" && !now.Before(j.NextRun) {
 			due = append(due, j)
 			j.NextRun = j.sched.Next(now)
 		}
@@ -149,13 +224,14 @@ func (s *Scheduler) Tick(ctx context.Context) {
 		for k, v := range j.inputs {
 			inputs[k] = v
 		}
-		run, err := s.engine.Start(ctx, j.Workflow, inputs, "schedule")
+		run, err := j.engine.Start(ctx, j.Workflow, inputs, "schedule")
+		at := s.now().UTC()
 		s.mu.Lock()
-		j.LastRun, j.LastErr = run.ID, ""
+		j.LastRun, j.LastAt, j.LastErr = run.ID, &at, ""
 		if err != nil {
 			j.LastErr = err.Error()
 		}
 		s.mu.Unlock()
-		slog.Info("定时工作流已运行", "workflow", j.Workflow, "run", run.ID, "status", run.Status, "err", err)
+		slog.Info("定时工作流已运行", "workspace", j.Workspace, "workflow", j.Workflow, "run", run.ID, "status", run.Status, "err", err)
 	}
 }

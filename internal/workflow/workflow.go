@@ -8,6 +8,11 @@
 //   - agent     让某个智能体回答一个问题（写操作只预演、不执行）
 //   - condition 条件分支（==、!=、contains、>、<）
 //   - approval  人工审批节点（human-in-the-loop）
+//   - http      调用外部 HTTP 接口；POST/PUT/PATCH/DELETE 默认暂停等人工审批，除非 auto_approve
+//   - code      运行一段 JavaScript（沙箱、限时），返回值作为输出
+//   - set       设置变量：把多个表达式算好放进一个对象
+//   - loop      对列表里的每一项运行一个子步骤（do），汇总每项的输出
+//   - end       结束流程，可指定输出
 //
 // 变量用 {{inputs.x}}、{{steps.<id>.<字段>}} 引用前面步骤的输出。
 package workflow
@@ -20,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -51,6 +57,25 @@ type Definition struct {
 	// Schedule 例如 "@every 1h"、"@daily 09:00"，由 automation 包按时触发。
 	Schedule       string            `yaml:"schedule" json:"schedule,omitempty"`
 	ScheduleInputs map[string]string `yaml:"schedule_inputs" json:"scheduleInputs,omitempty"`
+	// Category 是模板分类，只用于“从模板新建”时分组展示。
+	Category string `yaml:"category,omitempty" json:"category,omitempty"`
+
+	// 以下字段由服务端维护，不写在 YAML 里。
+	Version   int        `yaml:"-" json:"version,omitempty"`
+	UpdatedAt *time.Time `yaml:"-" json:"updatedAt,omitempty"`
+	UpdatedBy string     `yaml:"-" json:"updatedBy,omitempty"`
+	Note      string     `yaml:"-" json:"note,omitempty"` // 这一版的修改说明
+	// Builtin 表示来自配置目录的内置流程（也是模板）；空间里保存过同名流程后以空间里的为准。
+	Builtin bool `yaml:"-" json:"builtin,omitempty"`
+	// Customized 表示内置流程在本空间被修改过。
+	Customized bool `yaml:"-" json:"customized,omitempty"`
+	Webhook    bool `yaml:"-" json:"webhook,omitempty"`
+}
+
+// Position 是步骤在画布上的位置。
+type Position struct {
+	X float64 `yaml:"x" json:"x"`
+	Y float64 `yaml:"y" json:"y"`
 }
 
 // Input 是工作流的入参。
@@ -81,6 +106,24 @@ type Step struct {
 	Else        string         `yaml:"else,omitempty" json:"else,omitempty"`
 	Message     string         `yaml:"message,omitempty" json:"message,omitempty"`
 	Next        string         `yaml:"next,omitempty" json:"next,omitempty"`
+
+	// http 节点
+	Method  string            `yaml:"method,omitempty" json:"method,omitempty"`
+	URL     string            `yaml:"url,omitempty" json:"url,omitempty"`
+	Headers map[string]string `yaml:"headers,omitempty" json:"headers,omitempty"`
+	Body    any               `yaml:"body,omitempty" json:"body,omitempty"`
+	Timeout int               `yaml:"timeout,omitempty" json:"timeout,omitempty"` // 秒
+	// code 节点
+	Code string `yaml:"code,omitempty" json:"code,omitempty"`
+	// loop 节点：对 items 的每一项运行 do；子步骤里用 {{item}}、{{index}} 引用当前项
+	Items    string `yaml:"items,omitempty" json:"items,omitempty"`
+	MaxItems int    `yaml:"max_items,omitempty" json:"maxItems,omitempty"`
+	Do       *Step  `yaml:"do,omitempty" json:"do,omitempty"`
+	// end 节点的输出
+	Output string `yaml:"output,omitempty" json:"output,omitempty"`
+	// Position 是画布上的位置，只影响显示。
+	Position *Position `yaml:"position,omitempty" json:"position,omitempty"`
+
 	// ContinueOnError 失败时继续执行后续步骤（输出为 {"error": ...}）。
 	ContinueOnError bool `yaml:"continue_on_error,omitempty" json:"continueOnError,omitempty"`
 }
@@ -112,11 +155,18 @@ type Run struct {
 	Approval   string            `json:"approval,omitempty"` // 等待审批时展示的说明
 	CreatedAt  time.Time         `json:"createdAt"`
 	FinishedAt *time.Time        `json:"finishedAt,omitempty"`
+	// Version 是运行时使用的流程版本。
+	Version int `json:"version,omitempty"`
+	// Test 表示从编辑器里试运行的草稿，Definition 保存了当时的草稿，审批后按它继续。
+	Test       bool        `json:"test,omitempty"`
+	Definition *Definition `json:"definition,omitempty"`
 	outputs    map[string]any
+	scope      map[string]any // loop 子步骤里的 item / index
 }
 
 // Engine 执行工作流。
 type Engine struct {
+	// Defs 是当前生效的流程（内置 + 本空间保存的）。读写用 dmu 保护，外部请用 List / Def。
 	Defs    map[string]Definition
 	Tools   *tools.Registry
 	KB      *rag.KB
@@ -127,9 +177,19 @@ type Engine struct {
 	// MaxSteps 防止条件跳转造成死循环。
 	MaxSteps int
 
+	// HTTP 是 http 节点用的客户端，默认带超时和禁止访问云元数据地址。
+	HTTP *http.Client
+
 	mu   sync.Mutex
 	runs map[string]*Run
 	col  *store.Collection
+
+	dmu     sync.RWMutex
+	builtin map[string]Definition
+	defCol  *store.Collection
+	verCol  *store.Collection
+	hookCol *store.Collection
+	hooks   map[string]hookRecord
 }
 
 // keepRuns 是内存里保留的运行记录数；更早的记录仍在持久化层，可以按需清理。
@@ -164,44 +224,54 @@ func LoadDefinitions(dir string) (map[string]Definition, error) {
 	return out, nil
 }
 
+var (
+	reDefID  = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{1,63}$`)
+	reStepID = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,63}$`)
+)
+
+// StepTypes 是支持的步骤类型。
+var StepTypes = []string{"tool", "retrieve", "llm", "agent", "condition", "approval", "http", "code", "set", "loop", "end"}
+
+// loopBodyTypes 是循环体里允许的步骤类型（不能等待审批，也不能跳转）。
+var loopBodyTypes = map[string]bool{"tool": true, "retrieve": true, "llm": true, "agent": true, "http": true, "code": true, "set": true}
+
+var httpMethods = map[string]bool{"GET": true, "HEAD": true, "POST": true, "PUT": true, "PATCH": true, "DELETE": true}
+
+// httpWrites 判断 http 节点是否会修改对方系统的数据。
+func httpWrites(method string) bool {
+	m := strings.ToUpper(strings.TrimSpace(method))
+	return m != "" && m != "GET" && m != "HEAD"
+}
+
 // Validate 检查步骤 ID 唯一、跳转目标存在、必要字段齐全。
 func Validate(d Definition) error {
 	if d.ID == "" || len(d.Steps) == 0 {
 		return fmt.Errorf("%w: 缺少 id 或 steps", ErrInvalid)
+	}
+	if !reDefID.MatchString(d.ID) {
+		return fmt.Errorf("%w: 流程 id %q 只能用小写字母、数字、- 和 _，2 到 64 个字符", ErrInvalid, d.ID)
+	}
+	inputs := map[string]bool{}
+	for _, in := range d.Inputs {
+		if strings.TrimSpace(in.Name) == "" || inputs[in.Name] {
+			return fmt.Errorf("%w: 输入参数名为空或重复 (%q)", ErrInvalid, in.Name)
+		}
+		inputs[in.Name] = true
 	}
 	ids := map[string]bool{}
 	for _, s := range d.Steps {
 		if s.ID == "" || ids[s.ID] {
 			return fmt.Errorf("%w: 步骤 id 为空或重复 (%q)", ErrInvalid, s.ID)
 		}
+		if !reStepID.MatchString(s.ID) || s.ID == "end" {
+			return fmt.Errorf("%w: 步骤 id %q 要以字母开头，只能用字母、数字、- 和 _，且不能叫 end", ErrInvalid, s.ID)
+		}
 		ids[s.ID] = true
 	}
 	target := func(name string) bool { return name == "" || name == "end" || ids[name] }
 	for _, s := range d.Steps {
-		switch s.Type {
-		case "tool":
-			if s.Tool == "" {
-				return fmt.Errorf("%w: 步骤 %s 缺少 tool", ErrInvalid, s.ID)
-			}
-		case "retrieve":
-			if s.Query == "" {
-				return fmt.Errorf("%w: 步骤 %s 缺少 query", ErrInvalid, s.ID)
-			}
-		case "llm":
-			if s.Prompt == "" {
-				return fmt.Errorf("%w: 步骤 %s 缺少 prompt", ErrInvalid, s.ID)
-			}
-		case "agent":
-			if s.Question == "" {
-				return fmt.Errorf("%w: 步骤 %s 缺少 question", ErrInvalid, s.ID)
-			}
-		case "condition":
-			if s.If == "" || s.Then == "" {
-				return fmt.Errorf("%w: 步骤 %s 缺少 if/then", ErrInvalid, s.ID)
-			}
-		case "approval":
-		default:
-			return fmt.Errorf("%w: 步骤 %s 类型 %q 不支持", ErrInvalid, s.ID, s.Type)
+		if err := validateStep(s); err != nil {
+			return err
 		}
 		for _, t := range []string{s.Next, s.Then, s.Else} {
 			if !target(t) {
@@ -212,9 +282,90 @@ func Validate(d Definition) error {
 	return nil
 }
 
+func validateStep(s Step) error {
+	bad := func(msg string) error { return fmt.Errorf("%w: 步骤 %s %s", ErrInvalid, s.ID, msg) }
+	switch s.Type {
+	case "tool":
+		if s.Tool == "" {
+			return bad("缺少 tool")
+		}
+	case "retrieve":
+		if s.Query == "" {
+			return bad("缺少 query")
+		}
+	case "llm":
+		if s.Prompt == "" {
+			return bad("缺少 prompt")
+		}
+	case "agent":
+		if s.Question == "" {
+			return bad("缺少 question")
+		}
+	case "condition":
+		if s.If == "" || s.Then == "" {
+			return bad("缺少 if/then")
+		}
+	case "approval", "end":
+	case "http":
+		if strings.TrimSpace(s.URL) == "" {
+			return bad("缺少 url")
+		}
+		if s.Method != "" && !httpMethods[strings.ToUpper(s.Method)] {
+			return bad(fmt.Sprintf("的请求方法 %q 不支持", s.Method))
+		}
+		if s.Timeout < 0 || s.Timeout > 120 {
+			return bad("的超时要在 0 到 120 秒之间")
+		}
+	case "code":
+		if strings.TrimSpace(s.Code) == "" {
+			return bad("缺少 code")
+		}
+		if err := compileCode(s.Code); err != nil {
+			return bad("的代码有语法错误：" + err.Error())
+		}
+	case "set":
+		if len(s.Vars) == 0 {
+			return bad("至少要设置一个变量（vars）")
+		}
+	case "loop":
+		if strings.TrimSpace(s.Items) == "" {
+			return bad("缺少 items（要遍历的列表）")
+		}
+		if s.Do == nil {
+			return bad("缺少 do（每一项要运行的步骤）")
+		}
+		if s.MaxItems < 0 || s.MaxItems > maxLoopItems {
+			return bad(fmt.Sprintf("的 max_items 要在 0 到 %d 之间", maxLoopItems))
+		}
+		body := *s.Do
+		if body.ID == "" {
+			body.ID = s.ID + "_do"
+		}
+		if !loopBodyTypes[body.Type] {
+			return bad(fmt.Sprintf("的循环体类型 %q 不支持（可用 tool、retrieve、llm、agent、http、code、set）", body.Type))
+		}
+		if body.Next != "" || body.Then != "" || body.Else != "" || body.Do != nil {
+			return bad("的循环体不能跳转或嵌套循环")
+		}
+		if body.Type == "http" && httpWrites(body.Method) && !body.AutoApprove {
+			return bad("的循环体会修改数据，循环里不能逐项等审批，请设置 auto_approve 或改成循环外的单个步骤")
+		}
+		return validateStep(body)
+	case "":
+		return bad("缺少类型")
+	default:
+		return bad(fmt.Sprintf("类型 %q 不支持", s.Type))
+	}
+	return nil
+}
+
 // NewEngine 创建引擎；col 非空时持久化运行记录，启动时加载最近的记录。
 func NewEngine(defs map[string]Definition, col *store.Collection) (*Engine, error) {
-	e := &Engine{Defs: defs, MaxSteps: 50, runs: map[string]*Run{}, col: col}
+	e := &Engine{Defs: map[string]Definition{}, builtin: map[string]Definition{}, MaxSteps: 50, runs: map[string]*Run{}, col: col, HTTP: newHTTPClient()}
+	for id, d := range defs {
+		d.Builtin = true
+		e.Defs[id], e.builtin[id] = d, d
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	runs, err := store.Load[*Run](ctx, col, keepRuns)
@@ -231,23 +382,51 @@ func NewEngine(defs map[string]Definition, col *store.Collection) (*Engine, erro
 	return e, nil
 }
 
-// List 返回工作流定义。
+// List 返回当前生效的工作流定义。
 func (e *Engine) List() []Definition {
+	e.dmu.RLock()
+	defer e.dmu.RUnlock()
 	out := make([]Definition, 0, len(e.Defs))
 	for _, d := range e.Defs {
+		_, d.Webhook = e.hooks[d.ID]
 		out = append(out, d)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
 }
 
+// Def 返回一个流程定义。
+func (e *Engine) Def(id string) (Definition, bool) {
+	e.dmu.RLock()
+	defer e.dmu.RUnlock()
+	d, ok := e.Defs[id]
+	_, d.Webhook = e.hooks[id]
+	return d, ok
+}
+
+// defFor 返回一次运行对应的定义：试运行用当时的草稿，否则用当前生效的版本。
+func (e *Engine) defFor(r *Run) (Definition, bool) {
+	if r.Definition != nil {
+		return *r.Definition, true
+	}
+	return e.Def(r.Workflow)
+}
+
 // Runs 返回最近的运行记录。
-func (e *Engine) Runs(limit int) []Run {
+func (e *Engine) Runs(limit int) []Run { return e.RunsOf("", limit) }
+
+// RunsOf 返回某个流程（workflow 为空时是全部）最近的运行记录；列表里不带草稿定义，减小体积。
+func (e *Engine) RunsOf(workflow string, limit int) []Run {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	out := make([]Run, 0, len(e.runs))
 	for _, r := range e.runs {
-		out = append(out, *r)
+		if workflow != "" && r.Workflow != workflow {
+			continue
+		}
+		c := *r
+		c.Definition = nil
+		out = append(out, c)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
 	if limit > 0 && len(out) > limit {
@@ -295,10 +474,22 @@ func newID() string {
 
 // Start 启动一次运行，同步执行到结束或遇到审批节点。
 func (e *Engine) Start(ctx context.Context, workflowID string, inputs map[string]string, triggerBy string) (Run, error) {
-	d, ok := e.Defs[workflowID]
+	d, ok := e.Def(workflowID)
 	if !ok {
 		return Run{}, ErrNotFound
 	}
+	return e.start(ctx, d, inputs, triggerBy, false)
+}
+
+// TestRun 用编辑器里还没保存的草稿试运行一次。写操作照样要审批。
+func (e *Engine) TestRun(ctx context.Context, d Definition, inputs map[string]string, triggerBy string) (Run, error) {
+	if err := Validate(d); err != nil {
+		return Run{}, err
+	}
+	return e.start(ctx, d, inputs, triggerBy, true)
+}
+
+func (e *Engine) start(ctx context.Context, d Definition, inputs map[string]string, triggerBy string, test bool) (Run, error) {
 	if inputs == nil {
 		inputs = map[string]string{}
 	}
@@ -314,7 +505,12 @@ func (e *Engine) Start(ctx context.Context, workflowID string, inputs map[string
 	if triggerBy == "" {
 		triggerBy = "manual"
 	}
-	run := &Run{ID: newID(), Workflow: d.ID, Status: "running", Inputs: inputs, Trigger: triggerBy, CreatedAt: time.Now().UTC(), Current: d.Steps[0].ID, outputs: map[string]any{}}
+	run := &Run{ID: newID(), Workflow: d.ID, Status: "running", Inputs: inputs, Trigger: triggerBy, CreatedAt: time.Now().UTC(), Current: d.Steps[0].ID, Version: d.Version, outputs: map[string]any{}}
+	if test {
+		run.Test = true
+		snap := d
+		run.Definition = &snap
+	}
 	e.publish(run)
 	e.execute(ctx, d, run)
 	return e.publish(run), nil
@@ -332,14 +528,15 @@ func (e *Engine) Approve(ctx context.Context, runID string, approve bool, note s
 		e.mu.Unlock()
 		return Run{}, errors.New("该运行当前不在等待审批")
 	}
+	d, ok := e.defFor(published)
+	if !ok {
+		e.mu.Unlock()
+		return Run{}, ErrNotFound
+	}
 	// 在锁内改状态，防止重复审批
 	published.Status = "running"
 	run := copyRun(published)
 	e.mu.Unlock()
-	d, ok := e.Defs[run.Workflow]
-	if !ok {
-		return Run{}, ErrNotFound
-	}
 	run.rebuildOutputs()
 	last := &run.Steps[len(run.Steps)-1]
 	if !approve {
@@ -348,12 +545,21 @@ func (e *Engine) Approve(ctx context.Context, runID string, approve bool, note s
 		e.finish(run, "rejected", "审批未通过")
 		return e.publish(run), nil
 	}
-	step := d.Steps[indexOf(d, last.ID)]
+	i := indexOf(d, last.ID)
+	if i < 0 {
+		e.finish(run, "failed", "流程已修改，等待审批的步骤 "+last.ID+" 不存在了")
+		return e.publish(run), nil
+	}
+	step := d.Steps[i]
 	run.Status = "running"
-	if step.Type == "tool" {
+	if step.Type == "tool" || step.Type == "http" {
 		// 审批通过后才真正执行写操作
 		run.Steps = run.Steps[:len(run.Steps)-1]
-		e.runTool(ctx, d, run, step, true)
+		if step.Type == "tool" {
+			e.runTool(ctx, d, run, step, true)
+		} else {
+			e.runHTTP(ctx, d, run, step, true)
+		}
 	} else {
 		last.Status = "succeeded"
 		last.Output = map[string]any{"approved": true, "note": note}
@@ -382,7 +588,7 @@ func copyRun(r *Run) *Run {
 	for k, v := range r.Inputs {
 		c.Inputs[k] = v
 	}
-	c.outputs = nil
+	c.outputs, c.scope = nil, nil
 	return &c
 }
 
@@ -447,6 +653,21 @@ func (e *Engine) execute(ctx context.Context, d Definition, run *Run) {
 		switch step.Type {
 		case "tool":
 			e.runTool(ctx, d, run, step, step.AutoApprove)
+		case "http":
+			e.runHTTP(ctx, d, run, step, step.AutoApprove)
+		case "loop":
+			e.runLoop(ctx, d, run, step)
+		case "end":
+			res := StepResult{ID: step.ID, Name: step.Name, Type: step.Type, Status: "succeeded", StartedAt: time.Now().UTC()}
+			if step.Output != "" {
+				res.Output = e.resolve(step.Output, run)
+			} else if d.Output != "" {
+				res.Output = e.resolve(d.Output, run)
+			}
+			run.Steps = append(run.Steps, res)
+			run.Output = res.Output
+			e.finish(run, "succeeded", "")
+			return
 		case "condition":
 			e.runCondition(d, run, step)
 		case "approval":
@@ -517,8 +738,20 @@ func (e *Engine) runCondition(d Definition, run *Run, step Step) {
 func (e *Engine) runSimple(ctx context.Context, d Definition, run *Run, step Step) {
 	start := time.Now()
 	res := StepResult{ID: step.ID, Name: step.Name, Type: step.Type, StartedAt: start.UTC()}
-	var out any
-	var err error
+	in, out, err := e.execSimple(ctx, run, step)
+	res.Input = in
+	res.DurationMS = time.Since(start).Milliseconds()
+	if err != nil {
+		e.stepFailed(d, run, step, res, err)
+		return
+	}
+	e.stepDone(d, run, step, res, out)
+}
+
+// execSimple 运行不需要审批、不会跳转的步骤，返回输入快照和输出。
+func (e *Engine) execSimple(ctx context.Context, run *Run, step Step) (in any, out any, err error) {
+	var res struct{ Input any }
+	defer func() { in = res.Input }()
 	switch step.Type {
 	case "retrieve":
 		q := asString(e.resolve(step.Query, run))
@@ -549,6 +782,16 @@ func (e *Engine) runSimple(ctx context.Context, d Definition, run *Run, step Ste
 				}
 			}
 		}
+	case "code":
+		res.Input = step.Code
+		out, err = runCode(ctx, step.Code, e.codeEnv(run))
+	case "set":
+		vals := map[string]any{}
+		for k, v := range step.Vars {
+			vals[k] = e.resolveAny(v, run)
+		}
+		res.Input = step.Vars
+		out = normalizeJSON(vals)
 	case "agent":
 		if e.Agent == nil {
 			err = errors.New("未配置智能体运行时")
@@ -561,13 +804,10 @@ func (e *Engine) runSimple(ctx context.Context, d Definition, run *Run, step Ste
 		if err == nil {
 			out = map[string]any{"answer": r.Answer, "tools": r.ToolsUsed}
 		}
+	default:
+		err = fmt.Errorf("步骤类型 %s 不能单独运行", step.Type)
 	}
-	res.DurationMS = time.Since(start).Milliseconds()
-	if err != nil {
-		e.stepFailed(d, run, step, res, err)
-		return
-	}
-	e.stepDone(d, run, step, res, out)
+	return
 }
 
 func (e *Engine) stepDone(d Definition, run *Run, step Step, res StepResult, out any) {
@@ -596,7 +836,8 @@ func (e *Engine) finish(run *Run, status, errText string) {
 
 // record 把工作流运行也写入 trace，统一在“运行记录”里查看。
 func (e *Engine) record(run *Run) {
-	if e.Traces == nil {
+	if e.Traces == nil || run.ID == "" { // 单步调试不记运行记录
+
 		return
 	}
 	rec := trace.Record{ID: run.ID, Kind: "workflow", Agent: run.Workflow, Status: run.Status, Error: run.Error, StartedAt: run.CreatedAt, Model: modelName(e.Model)}
@@ -660,6 +901,11 @@ func (e *Engine) resolveAny(v any, run *Run) any {
 func lookup(path string, run *Run) any {
 	parts := strings.Split(path, ".")
 	var cur any
+	if v, ok := run.scope[parts[0]]; ok {
+		cur = v
+		parts = parts[1:]
+		return walk(cur, parts)
+	}
 	switch parts[0] {
 	case "inputs":
 		if len(parts) < 2 {
@@ -680,6 +926,10 @@ func lookup(path string, run *Run) any {
 	default:
 		return nil
 	}
+	return walk(cur, parts)
+}
+
+func walk(cur any, parts []string) any {
 	for _, p := range parts {
 		switch x := cur.(type) {
 		case map[string]any:
