@@ -185,3 +185,75 @@ jobs:
       - name: 清理
         if: always()
         run: docker compose down -v
+
+  e2e:
+    # 用真实浏览器走一遍所有页面（桌面 + 手机），截图作为构建产物上传
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: dapeng
+          POSTGRES_PASSWORD: dapeng
+          POSTGRES_DB: dapeng
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U dapeng" --health-interval 5s --health-retries 10
+    env:
+      # 只在 CI 里用的临时账号和令牌，不是密钥
+      E2E_PASSWORD: E2e-ci-only-2026
+      PY_SERVICE_TOKEN: ci-only-service-token
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            web/package-lock.json
+            e2e/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: agent-py/requirements*.txt
+      - name: 构建前端和后端
+        run: |
+          (cd web && npm ci --no-audit --no-fund && npm run build)
+          go build -o dapeng-agent ./cmd/dapeng-agent
+          pip install -r agent-py/requirements.txt
+      - name: 启动服务（演示模式 + PostgreSQL + 框架服务）
+        run: |
+          LLM_MODE=mock EMBED_DIM=512 DATABASE_URL=postgres://dapeng:dapeng@localhost:5432/dapeng?sslmode=disable \
+            DATA_DIR="$RUNNER_TEMP/go" ADDR=127.0.0.1:8080 PY_AGENT_URL=http://127.0.0.1:8090 \
+            ADMIN_PASSWORD="$E2E_PASSWORD" MOCK_DELAY_MS=5 \
+            ./dapeng-agent serve > "$RUNNER_TEMP/go.log" 2>&1 &
+          (cd agent-py && LLM_MODE=mock DAPENG_URL=http://127.0.0.1:8080 INDEX_DIR="$RUNNER_TEMP/idx" \
+            KNOWLEDGE_DIR=../knowledge EVALS_DIR=../evals python -m dapeng_py serve > "$RUNNER_TEMP/py.log" 2>&1 &)
+          for i in $(seq 60); do
+            curl -sf http://127.0.0.1:8080/readyz >/dev/null && curl -sf http://127.0.0.1:8090/healthz >/dev/null && exit 0
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/go.log" "$RUNNER_TEMP/py.log"; exit 1
+      - name: 安装浏览器
+        working-directory: e2e
+        run: npm ci --no-audit --no-fund && npx playwright install --with-deps chromium
+      - name: 浏览器端到端测试
+        working-directory: e2e
+        run: npx playwright test
+      - name: 上传截图和报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-screenshots
+          path: |
+            e2e/screenshots
+            e2e/report
+            e2e/test-results
+          retention-days: 14
+      - name: 出错时打印服务日志
+        if: failure()
+        run: cat "$RUNNER_TEMP/go.log" "$RUNNER_TEMP/py.log" || true
