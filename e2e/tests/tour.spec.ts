@@ -32,6 +32,11 @@ test('完整功能巡检', async ({ page }, info) => {
     await expect.soft(answer.locator('.bubble').first()).toContainText('500')
     await expect.soft(answer.locator('.citations details').first()).toBeVisible()
     await shot(page, info, '02-chat-rag')
+    // 重新回答：仍然只有一问一答，回答重新生成
+    await answer.getByRole('button', { name: '重新回答' }).click()
+    await finished(page.locator('.msg.assistant').last())
+    await expect(page.locator('.msg.user')).toHaveCount(1)
+    await expect(page.locator('.msg.assistant')).toHaveCount(1)
   })
 
   await test.step('智能体对话：写操作需要人工确认', async () => {
