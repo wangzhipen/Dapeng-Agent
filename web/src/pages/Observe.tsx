@@ -11,7 +11,9 @@ const WINDOWS = [
 
 const statusName: Record<string, string> = {
   done: '完成',
+  succeeded: '成功',
   error: '出错',
+  failed: '失败',
   rejected: '已拒绝',
   cancelled: '已停止',
   running: '进行中',
@@ -87,7 +89,7 @@ export default function ObservePage() {
       {m && (
         <div className="stats">
           <div className="stat"><small>{windowName}运行</small><b>{m.runs}</b></div>
-          <div className="stat"><small>成功率</small><b>{m.finished ? pct(m.successRate) : '-'}</b>{!!m.pending && <small className="muted">另有 {m.pending} 次进行中或等确认</small>}</div>
+          <div className="stat"><small>成功率</small><b>{m.finished ? pct(m.successRate) : '-'}</b>{(!!m.pending || !!m.declined) && <small className="muted">{[m.pending ? `${m.pending} 次进行中或等确认` : '', m.declined ? `${m.declined} 次被用户拒绝或停止` : ''].filter(Boolean).join('，')}，不计入</small>}</div>
           <div className="stat"><small>平均 / P95 延迟</small><b>{Math.round(m.avgLatencyMs)} / {m.p95LatencyMs} ms</b></div>
           <div className="stat"><small>平均 token</small><b>{Math.round(m.avgTokens)}</b></div>
           <div className="stat"><small>带引用的回答</small><b>{pct(m.withCitationRate)}</b></div>
@@ -113,10 +115,10 @@ export default function ObservePage() {
             <select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="状态">
               <option value="">全部状态</option>
               <option value="done">完成</option>
-              <option value="failed">出错或被拒绝</option>
+              <option value="failed">出错</option>
+              <option value="declined">用户拒绝或停止</option>
               <option value="waiting_confirm">等确认</option>
               <option value="waiting_approval">等审批</option>
-              <option value="cancelled">已停止</option>
             </select>
             <select value={feedback} onChange={(e) => setFeedback(e.target.value)} aria-label="用户反馈">
               <option value="">全部反馈</option>

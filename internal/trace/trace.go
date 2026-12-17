@@ -149,7 +149,7 @@ func (s *Store) Recent(n int, kind string) []Record {
 // Filter 是运行记录的筛选条件，空字段表示不限。
 type Filter struct {
 	Kind     string    // chat | workflow | eval
-	Status   string    // done | error | waiting_confirm | rejected | cancelled …；"failed" 表示 error 和 rejected
+	Status   string    // "done" 成功（含工作流 succeeded），"failed" 出错，"declined" 用户拒绝或停止，其他按原样匹配
 	Keyword  string    // 在问题、回答、错误、智能体、工具名里找，不区分大小写
 	Since    time.Time // 只要这个时间以后开始的
 	Feedback int       // 1 只要有用，-1 只要没用
@@ -171,12 +171,23 @@ func (s *Store) Search(f Filter) []Record {
 			continue
 		}
 		if f.Status != "" {
-			if f.Status == "failed" {
-				if r.Status != "error" && r.Status != "rejected" {
+			switch f.Status {
+			case "failed":
+				if r.Status != "error" && r.Status != "failed" {
 					continue
 				}
-			} else if r.Status != f.Status {
-				continue
+			case "done":
+				if !succeeded(r.Status) {
+					continue
+				}
+			case "declined":
+				if !declined(r.Status) {
+					continue
+				}
+			default:
+				if r.Status != f.Status {
+					continue
+				}
 			}
 		}
 		if f.Feedback != 0 && r.Feedback != f.Feedback {
@@ -209,9 +220,10 @@ type ToolStat struct {
 // Metrics 是汇总指标。
 type Metrics struct {
 	Runs         int            `json:"runs"`
-	SuccessRate  float64        `json:"successRate"` // 已结束的运行里成功的比例；等待确认、进行中的不计入
-	Finished     int            `json:"finished"`
-	Pending      int            `json:"pending"` // 进行中或等用户确认
+	SuccessRate  float64        `json:"successRate"` // 已结束的运行里成功的比例；进行中、等确认、用户拒绝或停止的不计入
+	Finished     int            `json:"finished"`    // 计入成功率的运行数
+	Pending      int            `json:"pending"`     // 进行中或等用户确认
+	Declined     int            `json:"declined"`    // 用户拒绝执行或中途停止
 	AvgLatencyMS float64        `json:"avgLatencyMs"`
 	P95LatencyMS int64          `json:"p95LatencyMs"`
 	AvgTokens    float64        `json:"avgTokens"`
@@ -238,11 +250,14 @@ func (s *Store) Summary(since time.Time) Metrics {
 		}
 		m.Runs++
 		m.ByAgent[r.Agent]++
-		if !finished(r.Status) {
+		switch {
+		case !finished(r.Status):
 			m.Pending++
-		} else {
+		case declined(r.Status):
+			m.Declined++
+		default:
 			m.Finished++
-			if r.Status == "done" {
+			if succeeded(r.Status) {
 				ok++
 			}
 		}
@@ -331,6 +346,12 @@ func SetObserver(f func(Record)) {
 	}
 	observer.Store(&f)
 }
+
+// succeeded：对话完成（done）或工作流成功（succeeded）。
+func succeeded(status string) bool { return status == "done" || status == "succeeded" }
+
+// declined：用户拒绝执行写操作、审批驳回或中途停止，不算智能体失败。
+func declined(status string) bool { return status == "rejected" || status == "cancelled" }
 
 func finished(status string) bool {
 	switch status {

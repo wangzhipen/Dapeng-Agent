@@ -43,7 +43,8 @@ func TestSearch(t *testing.T) {
 	}{
 		{Filter{}, "wf rej err old "},
 		{Filter{Kind: "chat"}, "rej err old "},
-		{Filter{Status: "failed"}, "rej err "},
+		{Filter{Status: "failed"}, "err "},
+		{Filter{Status: "declined"}, "rej "},
 		{Filter{Status: "done", Since: now.Add(-24 * time.Hour)}, "wf "},
 		{Filter{Keyword: "vpn"}, "err "},
 		{Filter{Keyword: "PANEL_alerts"}, "wf "},
@@ -54,5 +55,33 @@ func TestSearch(t *testing.T) {
 		if got := ids(c.f); got != c.want {
 			t.Errorf("%+v = %q，期望 %q", c.f, got, c.want)
 		}
+	}
+}
+
+func TestSummaryCountsWorkflowSuccessAndIgnoresDeclined(t *testing.T) {
+	fs, err := store.NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewStore(store.Of(fs, "trace", "default"), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for i, st := range []string{"done", "succeeded", "error", "failed", "rejected", "cancelled", "waiting_confirm"} {
+		kind := "chat"
+		if st == "succeeded" || st == "failed" {
+			kind = "workflow"
+		}
+		if err := s.Save(Record{ID: string(rune('a' + i)), Kind: kind, Status: st, StartedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := s.Summary(now.Add(-time.Hour))
+	if m.Runs != 7 || m.Finished != 4 || m.Pending != 1 || m.Declined != 2 {
+		t.Fatalf("runs=%d finished=%d pending=%d declined=%d", m.Runs, m.Finished, m.Pending, m.Declined)
+	}
+	if m.SuccessRate != 0.5 {
+		t.Fatalf("成功率 = %v，期望 0.5（完成和工作流成功各 1，出错 2）", m.SuccessRate)
 	}
 }

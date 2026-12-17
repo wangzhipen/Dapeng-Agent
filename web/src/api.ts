@@ -624,6 +624,7 @@ export interface Metrics {
   successRate: number
   finished?: number
   pending?: number
+  declined?: number
   avgLatencyMs: number
   p95LatencyMs: number
   avgTokens: number
