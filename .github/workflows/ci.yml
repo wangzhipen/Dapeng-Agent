@@ -40,6 +40,8 @@ jobs:
         run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
       - name: go vet
         run: go vet ./...
+      - name: 安装 pdftotext（PDF 导入测试用）
+        run: sudo apt-get update -q && sudo apt-get install -y -q poppler-utils
       - name: 单元测试与集成测试（含 pgvector）
         env:
           TEST_DATABASE_URL: postgres://dapeng:dapeng@localhost:5432/dapeng?sslmode=disable
@@ -176,6 +178,10 @@ jobs:
           for i in $(seq 60); do curl -sf "${H[@]}" http://127.0.0.1:8080/api/frameworks/status | grep -q '"online":true' && break; sleep 2; done
           curl -sf "${H[@]}" http://127.0.0.1:8080/api/frameworks/status | grep -q '"online":true'
           curl -sf "${H[@]}" -d '{"question":"出差住酒店一晚最多能报多少？"}' http://127.0.0.1:8080/api/frameworks/agent | grep -q '500'
+          # 镜像里自带 pdftotext：上传 Word 和 PDF 都要能导入
+          for f in policy.docx policy.pdf; do
+            curl -sf -H "Authorization: Bearer $AUTH_TOKEN" -F "file=@internal/docparse/testdata/$f" http://127.0.0.1:8080/api/kb/upload | grep -q '"chunks"'
+          done
           docker compose exec -T app dapeng-agent backup -dir /app/data/backups
           docker compose exec -T app dapeng-agent migrate -status
           docker compose exec -T app dapeng-agent version

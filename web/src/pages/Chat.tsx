@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, atLeast, stream, type AgentEvent, type Hit, type Profile, type PromptTemplate, type ToolInfo } from '../api'
+import { api, atLeast, stream, type AgentEvent, type Conversation, type Hit, type Profile, type PromptTemplate, type ToolInfo } from '../api'
+import { ConversationList } from './chat/Conversations'
 import { useSession } from '../session'
 
 interface ToolStep {
@@ -27,6 +28,7 @@ interface Msg {
   meta?: { tokens?: number; durationMs?: number; promptVersion?: string }
   error?: string
   feedback?: number
+  createdAt?: string
 }
 
 const RISK: Record<string, string> = { read: '只读', write: '写操作', danger: '高危' }
@@ -42,6 +44,57 @@ export default function ChatPage() {
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const endRef = useRef<HTMLDivElement>(null)
+  // 当前对话：第一次提问时创建，每轮结束后整体保存
+  const [convId, setConvId] = useState('')
+  const [saveTick, setSaveTick] = useState(0)
+  const [listTick, setListTick] = useState(0)
+  const [saveErr, setSaveErr] = useState('')
+
+  useEffect(() => {
+    if (!saveTick || !convId) return
+    api
+      .put(`/api/conversations/${convId}`, { messages: msgs })
+      .then(() => {
+        setSaveErr('')
+        setListTick((t) => t + 1)
+      })
+      .catch((e) => setSaveErr(`对话没有保存：${e.message}`))
+    // 只在一轮结束（saveTick 变化）时保存
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saveTick])
+
+  const newChat = () => {
+    if (busy) return
+    setMsgs([])
+    setConvId('')
+    setSaveErr('')
+  }
+
+  const openConv = async (c: Conversation) => {
+    if (busy) return
+    try {
+      const full = await api.get<Conversation>(`/api/conversations/${c.id}`)
+      if (agents.some((a) => a.id === full.agent)) setAgent(full.agent)
+      setVersion('')
+      setMsgs(((full.messages ?? []) as Msg[]).map((m) => ({ ...m, pending: m.pending ?? null })))
+      setConvId(full.id)
+      setSaveErr('')
+    } catch (e) {
+      setSaveErr((e as Error).message)
+    }
+  }
+
+  const ensureConv = async (): Promise<string> => {
+    if (convId) return convId
+    try {
+      const c = await api.post<Conversation>('/api/conversations', { agent })
+      setConvId(c.id)
+      return c.id
+    } catch (e) {
+      setSaveErr(`对话没有保存：${(e as Error).message}`)
+      return ''
+    }
+  }
 
   useEffect(() => {
     api.get<Profile[]>('/api/agents').then((a) => {
@@ -106,15 +159,18 @@ export default function ChatPage() {
     const question = (q ?? input).trim()
     if (!question || busy) return
     const history = msgs.filter((m) => m.content && !m.pending).map((m) => ({ role: m.role, content: m.content }))
-    setMsgs((p) => [...p, { role: 'user', content: question }, { role: 'assistant', content: '' }])
+    const now = new Date().toISOString()
+    setMsgs((p) => [...p, { role: 'user', content: question, createdAt: now }, { role: 'assistant', content: '', createdAt: now }])
     setInput('')
     setBusy(true)
     try {
+      await ensureConv()
       await stream('/api/chat', { agent, question, history, promptVersion: version }, apply)
     } catch (err) {
       apply({ type: 'error', runId: '', data: (err as Error).message })
     } finally {
       setBusy(false)
+      setSaveTick((t) => t + 1)
     }
   }
 
@@ -128,6 +184,7 @@ export default function ChatPage() {
       apply({ type: 'error', runId: m.runId, data: (err as Error).message })
     } finally {
       setBusy(false)
+      setSaveTick((t) => t + 1)
     }
   }
 
@@ -135,10 +192,12 @@ export default function ChatPage() {
     if (!m.runId) return
     await api.post(`/api/runs/${m.runId}/feedback`, { score })
     setMsgs((p) => p.map((x) => (x === m ? { ...x, feedback: score } : x)))
+    setSaveTick((t) => t + 1)
   }
 
   return (
     <div className="chat-page">
+      <ConversationList current={convId} refresh={listTick} onOpen={openConv} onNew={newChat} onDeleted={(id) => id === convId && newChat()} />
       <div className="chat-main">
         <header className="page-head">
           <div>
@@ -146,7 +205,7 @@ export default function ChatPage() {
             <p className="muted">{profile?.description}</p>
           </div>
           <div className="row">
-            <select value={agent} onChange={(e) => { setAgent(e.target.value); setMsgs([]); setVersion('') }}>
+            <select value={agent} disabled={busy} onChange={(e) => { setAgent(e.target.value); newChat(); setVersion('') }}>
               {agents.map((a) => (
                 <option key={a.id} value={a.id}>{a.name}</option>
               ))}
@@ -157,7 +216,6 @@ export default function ChatPage() {
                 <option key={v.version} value={v.version}>{v.version} · {v.note}</option>
               ))}
             </select>
-            <button onClick={() => setMsgs([])} disabled={busy}>新对话</button>
           </div>
         </header>
 
@@ -233,6 +291,7 @@ export default function ChatPage() {
           <div ref={endRef} />
         </div>
 
+        {saveErr && <p className="error small">{saveErr}</p>}
         <div className="composer">
           <textarea
             value={input}

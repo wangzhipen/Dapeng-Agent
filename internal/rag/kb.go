@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/wangzhipen/Dapeng-Agent/internal/docparse"
 	"math"
 	"os"
 	"path/filepath"
@@ -186,15 +187,15 @@ func contentHash(title, text string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// IngestDir 导入目录下的 .md / .txt 文件。
+// IngestDir 导入目录下所有支持的文件（.md / .txt / .docx / .pdf / .html），
+// 解析方式和界面上传一致。解析失败的文件会带上文件名一起报错。
 func (kb *KB) IngestDir(ctx context.Context, dir string) ([]Document, error) {
 	var out []Document
 	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
-		ext := strings.ToLower(filepath.Ext(path))
-		if ext != ".md" && ext != ".txt" && ext != ".markdown" {
+		if !docparse.Supported(path) {
 			return nil
 		}
 		data, err := os.ReadFile(path)
@@ -202,8 +203,15 @@ func (kb *KB) IngestDir(ctx context.Context, dir string) ([]Document, error) {
 			return err
 		}
 		rel, _ := filepath.Rel(dir, path)
-		title := firstHeading(string(data))
-		doc, err := kb.Ingest(ctx, title, filepath.ToSlash(rel), string(data), nil)
+		parsed, err := docparse.Parse(ctx, path, data)
+		if err != nil {
+			return fmt.Errorf("%s: %w", rel, err)
+		}
+		title := parsed.Title
+		if title == "" {
+			title = strings.TrimSuffix(filepath.Base(rel), filepath.Ext(rel))
+		}
+		doc, err := kb.Ingest(ctx, title, filepath.ToSlash(rel), parsed.Text, nil)
 		if err != nil {
 			return fmt.Errorf("%s: %w", rel, err)
 		}
