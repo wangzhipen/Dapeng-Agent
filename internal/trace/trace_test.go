@@ -47,6 +47,14 @@ func TestStoreMetricsAndFeedback(t *testing.T) {
 		t.Fatalf("p95 = %d", m.P95LatencyMS)
 	}
 
+	// 等用户确认的运行不算失败，也不进成功率的分母
+	if err := s.Save(Record{ID: "f", Kind: "chat", Agent: "helpdesk", Status: "waiting_confirm", StartedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if m := s.Summary(now.Add(-time.Hour)); m.Runs != 6 || m.Finished != 5 || m.Pending != 1 || m.SuccessRate != 0.8 {
+		t.Fatalf("等确认的运行影响了成功率：%+v", m)
+	}
+
 	// 重新打开文件能恢复记录和反馈
 	fs2, _ := store.NewFileStore(dir) // 新实例，不共享内存缓存
 	s2, err := NewStore(store.Of(fs2, "trace", "default"), 100)
