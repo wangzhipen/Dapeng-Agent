@@ -51,7 +51,7 @@ jobs:
           LLM_MODE: mock
           DATA_DIR: ${{ runner.temp }}/data
         run: |
-          go run ./cmd/dapeng-agent eval -versions v1,v2 -min-pass 0.9 -out eval-report.md
+          go run ./cmd/dapeng-agent eval -versions v1,v2,v4 -min-pass 0.9 -out eval-report.md
           go run ./cmd/dapeng-agent retrieval -k 3 >> eval-report.md
           cat eval-report.md >> "$GITHUB_STEP_SUMMARY"
       - name: 构建二进制

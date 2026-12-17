@@ -426,18 +426,18 @@ def _():
 
 
 # ---------------------------------------------------------------- 评测
-@check("评测调优", "提示词版本评测（真实模型，v1 对比 v2）")
+@check("评测调优", "提示词版本评测（真实模型，v2 对比生效版本 v4）")
 def _():
-    r = admin.json("POST", "/api/eval/run", {"versions": ["v1", "v2"]}, timeout=1800)
+    r = admin.json("POST", "/api/eval/run", {"versions": ["v2", "v4"]}, timeout=1800)
     rows = []
     best = None
     for s in r.get("summaries") or []:
         ver = s.get("promptVersion")
         rows.append(f"{ver} 通过率 {round(100 * (s.get('passRate') or 0))}%、平均分 {round(s.get('avgScore') or 0, 3)}")
-        if ver == "v2":
+        if ver == "v4":
             best = s.get("passRate") or 0
     state["eval"] = r.get("summaries")
-    assert best is not None and best >= 0.8, f"v2 通过率低于 80%：{'，'.join(rows)}"
+    assert best is not None and best >= 0.85, f"v4 通过率低于 85%：{'，'.join(rows)}"
     return "，".join(rows)
 
 

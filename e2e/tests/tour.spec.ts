@@ -170,10 +170,10 @@ test('完整功能巡检', async ({ page }, info) => {
   await test.step('评测调优：提示词版本对比、检索方式、切分策略、实验记录', async () => {
     await open(page, 'eval', '评测与调优')
     if (REAL) {
-      // 真实模型下只评测生效版本 v2，版本对比在接口验收里已经做过，避免重复花费
+      // 真实模型下只评测生效版本 v4，版本对比在接口验收里已经做过，避免重复花费
       for (const box of await page.locator('label.check').filter({ has: page.locator('input[type=checkbox]') }).all()) {
         const name = (await box.innerText()).trim()
-        if (/^v\d+$|^e2e/.test(name) && name !== 'v2') await box.locator('input').uncheck()
+        if (/^v\d+$|^e2e/.test(name) && name !== 'v4') await box.locator('input').uncheck()
       }
     }
     await page.getByRole('button', { name: '开始评测' }).click()
