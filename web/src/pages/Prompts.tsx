@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, fmtTime, type DiffLine, type PromptTemplate, type VersionDiff } from '../api'
 import { useSession } from '../session'
+import { Icon } from '../ui'
 
 export default function PromptsPage() {
   const canEdit = useSession().role === 'admin'
@@ -66,9 +67,12 @@ export default function PromptsPage() {
   return (
     <div className="page">
       <header className="page-head">
-        <div>
-          <h2>提示词工程</h2>
-          <p className="muted">提示词以模板 + 版本管理，支持 {'{{变量}}'}；新版本先评测，通过后再切换生效。</p>
+        <div className="page-title">
+          <span className="page-icon"><Icon name="prompt" size={18} /></span>
+          <div>
+            <h2>提示词工程</h2>
+            <p className="muted">提示词以模板 + 版本管理，支持 {'{{变量}}'}；新版本先评测，通过后再切换生效。</p>
+          </div>
         </div>
       </header>
       <div className="split">

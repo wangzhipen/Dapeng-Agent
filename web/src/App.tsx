@@ -14,26 +14,29 @@ import AccountPage from './pages/Account'
 import AdminPage from './pages/Admin'
 import { ChangePasswordForm, LoginPage } from './pages/Login'
 import { ErrorBoundary } from './ErrorBoundary'
+import { Icon, Loading, useTheme, type IconName } from './ui'
 
 interface PageDef {
   id: string
   name: string
   desc: string
+  icon: IconName
+  group: string
   min?: Role // 至少需要的空间角色
   super?: boolean // 只有平台管理员可见
 }
 
 const PAGES: PageDef[] = [
-  { id: 'chat', name: '智能体对话', desc: '工具调用 · RAG 引用' },
-  { id: 'kb', name: '知识库', desc: '导入 · 切分 · 检索' },
-  { id: 'prompts', name: '提示词', desc: '模板 · 版本管理' },
-  { id: 'workflows', name: '工作流', desc: '编排 · 审批 · 定时' },
-  { id: 'eval', name: '评测调优', desc: '版本对比 · 检索评测' },
-  { id: 'frameworks', name: 'LangChain · LlamaIndex', desc: '框架智能体 · 检索器对比' },
-  { id: 'observe', name: '运行监控', desc: '链路追踪 · 指标' },
-  { id: 'members', name: '成员', desc: '角色 · 权限' },
-  { id: 'audit', name: '审计日志', desc: '谁在何时做了什么', min: 'admin' },
-  { id: 'admin', name: '平台管理', desc: '用户 · 空间 · 模型 · 连接器', super: true },
+  { id: 'chat', name: '智能体对话', desc: '工具调用 · RAG 引用', icon: 'chat', group: '工作台' },
+  { id: 'workflows', name: '工作流', desc: '编排 · 审批 · 定时', icon: 'flow', group: '工作台' },
+  { id: 'kb', name: '知识库', desc: '导入 · 切分 · 检索', icon: 'book', group: '构建' },
+  { id: 'prompts', name: '提示词', desc: '模板 · 版本管理', icon: 'prompt', group: '构建' },
+  { id: 'frameworks', name: 'LangChain · LlamaIndex', desc: '框架智能体 · 检索器对比', icon: 'layers', group: '构建' },
+  { id: 'eval', name: '评测调优', desc: '版本对比 · 检索评测', icon: 'eval', group: '运营' },
+  { id: 'observe', name: '运行监控', desc: '链路追踪 · 指标', icon: 'activity', group: '运营' },
+  { id: 'members', name: '成员', desc: '角色 · 权限', icon: 'users', group: '管理' },
+  { id: 'audit', name: '审计日志', desc: '谁在何时做了什么', min: 'admin', icon: 'audit', group: '管理' },
+  { id: 'admin', name: '平台管理', desc: '用户 · 空间 · 模型 · 连接器', super: true, icon: 'settings', group: '管理' },
 ]
 
 function currentPage(): string {
@@ -68,14 +71,25 @@ export default function App() {
     }
   }, [loadMe])
 
-  if (state.kind === 'loading') return <div className="auth-page muted">加载中…</div>
+  if (state.kind === 'loading')
+    return (
+      <div className="auth-page">
+        <div className="auth-card">
+          <Loading lines={3} label="正在连接服务…" />
+        </div>
+      </div>
+    )
   if (state.kind === 'error')
     return (
       <div className="auth-page">
         <div className="auth-card">
           <h3>无法连接服务</h3>
           <div className="error">{state.message}</div>
-          <button onClick={loadMe}>重试</button>
+          <p className="muted small">请确认服务已启动、网络可达，然后重试。</p>
+          <button className="primary" onClick={loadMe}>
+            <Icon name="refresh" />
+            重试
+          </button>
         </div>
       </div>
     )
@@ -113,6 +127,8 @@ async function logout() {
 function Shell({ me, reload }: { me: Me; reload: () => void }) {
   const [page, setPage] = useState(currentPage())
   const [info, setInfo] = useState<Info | null>(null)
+  const [drawer, setDrawer] = useState(false)
+  const [theme, setTheme] = useTheme()
 
   // 当前空间：上次选的空间还在就用它，否则用服务端给的默认空间
   const workspace = useMemo(() => {
@@ -124,7 +140,10 @@ function Shell({ me, reload }: { me: Me; reload: () => void }) {
   }, [workspace])
 
   useEffect(() => {
-    const onHash = () => setPage(currentPage())
+    const onHash = () => {
+      setPage(currentPage())
+      setDrawer(false)
+    }
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
@@ -150,13 +169,35 @@ function Shell({ me, reload }: { me: Me; reload: () => void }) {
     )
   }
 
+  const groups = visible.reduce<{ name: string; pages: PageDef[] }[]>((acc, p) => {
+    const g = acc.find((x) => x.name === p.group)
+    if (g) g.pages.push(p)
+    else acc.push({ name: p.group, pages: [p] })
+    return acc
+  }, [])
+  const current = active === 'account' ? '账号设置' : (visible.find((p) => p.id === active)?.name ?? '')
+  const dark = theme === 'dark' || (theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)
+
   return (
     <SessionContext.Provider value={session}>
-      <div className="layout">
+      <div className={`layout ${drawer ? 'drawer-open' : ''}`}>
+        <header className="topbar">
+          <button className="ghost" aria-label="打开导航" onClick={() => setDrawer(true)}>
+            <Icon name="menu" size={20} />
+          </button>
+          <div className="topbar-title">
+            <span className="logo">鹏</span>
+            {current}
+          </div>
+          <button className="ghost" aria-label="切换深浅色" onClick={() => setTheme(dark ? 'light' : 'dark')}>
+            <Icon name={dark ? 'sun' : 'moon'} size={18} />
+          </button>
+        </header>
+        <div className="drawer-mask" onClick={() => setDrawer(false)} />
         <aside className="sidebar">
           <div className="brand">
             <div className="logo">鹏</div>
-            <div>
+            <div className="grow">
               <div className="brand-name">Dapeng Agent</div>
               <div className="brand-sub">企业智能体平台</div>
             </div>
@@ -177,17 +218,24 @@ function Shell({ me, reload }: { me: Me; reload: () => void }) {
               ))}
             </select>
           </label>
-          <nav>
-            {visible.map((p) => (
-              <a key={p.id} href={`#/${p.id}`} className={active === p.id ? 'active' : ''}>
-                <span>{p.name}</span>
-                <small>{p.desc}</small>
-              </a>
+          <nav aria-label="主导航">
+            {groups.map((g) => (
+              <div key={g.name}>
+                <div className="nav-label">{g.name}</div>
+                {g.pages.map((p) => (
+                  <a key={p.id} href={`#/${p.id}`} className={active === p.id ? 'active' : ''} title={p.desc} onClick={() => setDrawer(false)}>
+                    <Icon name={p.icon} size={17} />
+                    <span>{p.name}</span>
+                    <small>{p.desc}</small>
+                  </a>
+                ))}
+              </div>
             ))}
           </nav>
           {info && (
             <div className="sidebar-info">
               <div>
+                <span className="dot" />
                 模型：<b>{info.model}</b>
               </div>
               {info.mock && <div className="badge warn">演示模式（未配置模型）{me.user.superAdmin ? '：到 平台管理 → 模型 里配置' : '，请联系平台管理员配置'}</div>}
@@ -200,15 +248,21 @@ function Shell({ me, reload }: { me: Me; reload: () => void }) {
             </div>
           )}
           <div className="user-box">
-            <a href="#/account" className={active === 'account' ? 'active' : ''}>
-              <b>{me.user.name}</b>
-              <small>
-                {me.user.superAdmin ? '平台管理员' : roleName[session.role]} · 账号设置
-              </small>
+            <a href="#/account" className={active === 'account' ? 'active' : ''} onClick={() => setDrawer(false)}>
+              <span className="avatar">{(me.user.name || '?').slice(0, 1).toUpperCase()}</span>
+              <span className="user-meta">
+                <b>{me.user.name}</b>
+                <small>{me.user.superAdmin ? '平台管理员' : roleName[session.role]} · 账号设置</small>
+              </span>
             </a>
-            <button className="link" onClick={logout}>
-              退出
-            </button>
+            <div className="user-actions">
+              <button className="ghost" title={dark ? '切换到浅色' : '切换到深色'} aria-label="切换深浅色" onClick={() => setTheme(dark ? 'light' : 'dark')}>
+                <Icon name={dark ? 'sun' : 'moon'} />
+              </button>
+              <button className="ghost" title="退出登录" aria-label="退出登录" onClick={logout}>
+                <Icon name="logout" />
+              </button>
+            </div>
           </div>
         </aside>
         <main className="main">

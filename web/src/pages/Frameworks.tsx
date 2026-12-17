@@ -17,6 +17,7 @@ import { useSession } from '../session'
 import Markdown, { plainText } from '../Markdown'
 import { MODE_NAME, RERANK_NAME, errText } from './knowledge/shared'
 import { MissTable, RetrievalTable } from './eval/results'
+import { Icon } from '../ui'
 
 // LangChain / LlamaIndex 页面：调用独立的 Python 服务（agent-py），由 Go 后端转发并做鉴权。
 // Python 服务只能调用只读工具，写操作仍然只在「智能体对话」里经人工确认后执行。
@@ -46,12 +47,15 @@ export default function FrameworksPage() {
   return (
     <div className="page">
       <header className="page-head">
-        <div>
-          <h2>LangChain · LlamaIndex</h2>
-          <p className="muted">
-            同一套知识库、提示词和只读工具，分别用 LangChain 智能体和 LlamaIndex 检索问答跑一遍，并和内置的 Go 检索做对比。
-            会修改数据的工具不会交给框架服务，仍然只在「智能体对话」里经人工确认后执行。
-          </p>
+        <div className="page-title">
+          <span className="page-icon"><Icon name="layers" size={18} /></span>
+          <div>
+            <h2>LangChain · LlamaIndex</h2>
+            <p className="muted">
+              同一套知识库、提示词和只读工具，分别用 LangChain 智能体和 LlamaIndex 检索问答跑一遍，并和内置的 Go 检索做对比。
+              会修改数据的工具不会交给框架服务，仍然只在「智能体对话」里经人工确认后执行。
+            </p>
+          </div>
         </div>
         <button onClick={load}>刷新状态</button>
       </header>

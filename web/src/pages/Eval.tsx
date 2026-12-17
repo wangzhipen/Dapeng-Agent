@@ -3,6 +3,7 @@ import { api, atLeast, type EvalSet, type KBConfigView, type PromptTemplate } fr
 import { useSession } from '../session'
 import HistoryPanel from './eval/History'
 import { ChunkingRun, PromptRun, RetrievalRun } from './eval/Runs'
+import { Icon } from '../ui'
 
 const TABS = [
   ['prompt', '提示词调优'],
@@ -32,12 +33,15 @@ export default function EvalPage() {
   return (
     <div className="page">
       <header className="page-head">
-        <div>
-          <h2>评测与调优</h2>
-          <p className="muted">
-            用评测集给提示词版本、检索方式和切分策略打分，每次结果都存进实验记录，用数据决定改动是否上线。
-            {!canRun && ' 只读成员可以查看实验记录，不能发起评测。'}
-          </p>
+        <div className="page-title">
+          <span className="page-icon"><Icon name="eval" size={18} /></span>
+          <div>
+            <h2>评测与调优</h2>
+            <p className="muted">
+              用评测集给提示词版本、检索方式和切分策略打分，每次结果都存进实验记录，用数据决定改动是否上线。
+              {!canRun && ' 只读成员可以查看实验记录，不能发起评测。'}
+            </p>
+          </div>
         </div>
       </header>
       <div className="tabs">

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, ApiError, fmtTime, roleName, type MemberInfo, type Role } from '../api'
 import { useSession } from '../session'
+import { Empty, Icon, Loading } from '../ui'
 
 export default function MembersPage() {
   const { workspace, role, me } = useSession()
@@ -40,11 +41,14 @@ export default function MembersPage() {
   return (
     <div className="page">
       <header className="page-head">
-        <div>
-          <h2>成员</h2>
-          <p className="muted">
-            「{workspace.name}」的成员。只读成员可以对话和查看；成员还可以维护知识库、运行工作流、确认写操作；管理员还可以管理成员、发布提示词和查看审计日志。
-          </p>
+        <div className="page-title">
+          <span className="page-icon"><Icon name="users" size={18} /></span>
+          <div>
+            <h2>成员</h2>
+            <p className="muted">
+              「{workspace.name}」的成员。只读成员可以对话和查看；成员还可以维护知识库、运行工作流、确认写操作；管理员还可以管理成员、发布提示词和查看审计日志。
+            </p>
+          </div>
         </div>
       </header>
 
@@ -69,9 +73,9 @@ export default function MembersPage() {
       <section className="card">
         <h3>成员列表{members ? `（${members.length}）` : ''}</h3>
         {members === null ? (
-          <p className="muted">加载中…</p>
+          <Loading />
         ) : members.length === 0 ? (
-          <p className="muted">还没有成员。</p>
+          <Empty icon="users" title="还没有成员" desc="添加同事的登录邮箱，把他们加入这个空间。" />
         ) : (
           <table>
             <thead>

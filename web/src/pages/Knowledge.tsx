@@ -5,6 +5,7 @@ import ChunkPreviewPanel from './knowledge/ChunkPreview'
 import ConfigPanel from './knowledge/Config'
 import DebugPanel from './knowledge/Debug'
 import { MODE_NAME, RERANK_NAME, errText } from './knowledge/shared'
+import { Icon } from '../ui'
 
 const TABS = [
   ['docs', '文档'],
@@ -91,13 +92,16 @@ export default function KnowledgePage() {
   return (
     <div className="page">
       <header className="page-head">
-        <div>
-          <h2>知识库（RAG）</h2>
-          <p className="muted">
-            {cfg ? (
-              <>当前配置：切分 {chunkLabel(cfg.chunk)}，{MODE_NAME[cfg.mode] ?? cfg.mode}，{RERANK_NAME[cfg.rerank] ?? cfg.rerank}，取前 {cfg.topK} 条。回答时带编号引用。</>
-            ) : '文档切块后用向量检索和 BM25 关键词检索召回，RRF 融合排序，可选重排，回答时带编号引用。'}
-          </p>
+        <div className="page-title">
+          <span className="page-icon"><Icon name="book" size={18} /></span>
+          <div>
+            <h2>知识库（RAG）</h2>
+            <p className="muted">
+              {cfg ? (
+                <>当前配置：切分 {chunkLabel(cfg.chunk)}，{MODE_NAME[cfg.mode] ?? cfg.mode}，{RERANK_NAME[cfg.rerank] ?? cfg.rerank}，取前 {cfg.topK} 条。回答时带编号引用。</>
+              ) : '文档切块后用向量检索和 BM25 关键词检索召回，RRF 融合排序，可选重排，回答时带编号引用。'}
+            </p>
+          </div>
         </div>
       </header>
 
