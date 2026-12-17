@@ -276,13 +276,14 @@ go run ./cmd/dapeng-agent prune                           # 按 RETENTION_DAYS /
 
 ### 3. 提示词工程
 
-`prompts/assistant.yaml` 里有三个版本，用来演示“用数据迭代提示词”：
+`prompts/assistant.yaml` 里有四个版本，用来演示“用数据迭代提示词”：
 
 | 版本 | 写法 | 评测结果（演示模式） |
 |---|---|---|
 | v1 | 一句话角色设定 | 通过率 50%：不引用来源，没资料时也硬答 |
 | v2 | 结构化规则：先检索、逐条引用、没资料就说不知道、写操作先确认 | 通过率 100% |
-| v3 | v2 + few-shot 示例 | 通过率 100%，但平均多用约 8% token → 保留 v2 为生效版本 |
+| v3 | v2 + few-shot 示例 | 通过率 100%，但平均多用约 8% token，没有采用 |
+| v4（生效） | v2 + 用户要建工单时直接发起创建（仍需确认）、资料只缺一部分时照常回答 | 真实模型 25 题：v2 92% → v4 100%，工具选择 82% → 100% |
 
 完整报告见 [`docs/eval-report.md`](docs/eval-report.md)。在 Web 的「提示词」页可以基于任意版本新建版本、和其它版本逐行对比，到「评测调优」页评测后再设为生效；完整流程见 [`docs/prompt-tuning.md`](docs/prompt-tuning.md)。
 
