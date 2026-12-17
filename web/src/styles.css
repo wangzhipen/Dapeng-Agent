@@ -185,3 +185,7 @@ table.compare td:not(:first-child), table.compare th:not(:first-child) { text-al
 .user-box button.link { color: #9ca3af; }
 code.secret { display: block; word-break: break-all; padding: 8px; margin: 6px 0; background: #111827; color: #fde68a; border-radius: 6px; }
 td.actions { white-space: nowrap; }
+.error-text { color: var(--bad); }
+textarea.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.5; }
+.form .field { margin-bottom: 10px; }
+.form .field input, .form .field select { width: 100%; }

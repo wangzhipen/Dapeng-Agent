@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react'
 import { api, ApiError, fmtTime, roleName, type AdminUser, type AdminWorkspace, type Role } from '../api'
 import { useSession } from '../session'
 import { AuditLog } from './Audit'
+import { ConnectorsPanel, ModelSettingsPanel } from './Settings'
 
-type Tab = 'users' | 'workspaces' | 'audit'
+type Tab = 'users' | 'workspaces' | 'model' | 'connectors' | 'audit'
 
 export default function AdminPage() {
   const [tab, setTab] = useState<Tab>('users')
@@ -12,16 +13,20 @@ export default function AdminPage() {
       <header className="page-head">
         <div>
           <h2>平台管理</h2>
-          <p className="muted">管理账号和工作空间。每个工作空间的知识库、提示词版本、运行记录和审计日志相互隔离。</p>
+          <p className="muted">管理账号、工作空间、模型接入和业务系统连接器。每个工作空间的知识库、提示词版本、运行记录和审计日志相互隔离。</p>
         </div>
         <div className="tabs">
           <button className={tab === 'users' ? 'active' : ''} onClick={() => setTab('users')}>用户</button>
           <button className={tab === 'workspaces' ? 'active' : ''} onClick={() => setTab('workspaces')}>工作空间</button>
+          <button className={tab === 'model' ? 'active' : ''} onClick={() => setTab('model')}>模型</button>
+          <button className={tab === 'connectors' ? 'active' : ''} onClick={() => setTab('connectors')}>连接器</button>
           <button className={tab === 'audit' ? 'active' : ''} onClick={() => setTab('audit')}>平台审计</button>
         </div>
       </header>
       {tab === 'users' && <Users />}
       {tab === 'workspaces' && <Workspaces />}
+      {tab === 'model' && <ModelSettingsPanel />}
+      {tab === 'connectors' && <ConnectorsPanel />}
       {tab === 'audit' && <AuditLog path="/api/admin/audit" />}
     </div>
   )

@@ -27,10 +27,10 @@ import (
 func (s *Server) info(w http.ResponseWriter, r *http.Request, c *call) {
 	a := s.App
 	writeJSON(w, 200, map[string]any{
-		"mock":       a.Cfg.UseMock(),
+		"mock":       a.IsMock(),
 		"model":      a.Model.Name(),
 		"kb":         c.RT.KB.Info(),
-		"connectors": a.Connectors,
+		"connectors": a.Connectors(),
 		"tools":      len(c.RT.Tools.List()),
 		"agents":     len(c.RT.Agent.ListProfiles()),
 		"workflows":  len(c.RT.Workflows.List()),

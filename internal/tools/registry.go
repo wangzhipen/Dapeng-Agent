@@ -49,8 +49,9 @@ type Info struct {
 
 // Registry 保存全部工具。
 type Registry struct {
-	mu    sync.RWMutex
-	tools map[string]*Tool
+	mu     sync.RWMutex
+	tools  map[string]*Tool
+	shared *Registry // 共用的连接器工具，可以整体替换（管理员修改连接器后不用重启）
 }
 
 func NewRegistry() *Registry { return &Registry{tools: map[string]*Tool{}} }
@@ -75,39 +76,55 @@ func (r *Registry) Register(t *Tool) error {
 	return nil
 }
 
-// Include 把另一个注册表里的工具全部加进来（共享同一个工具对象），重名的跳过。
-func (r *Registry) Include(o *Registry) {
-	o.mu.RLock()
-	defer o.mu.RUnlock()
+// SetShared 设置共用的工具集（各工作空间共用的业务系统连接器）。本注册表里的同名工具优先。
+func (r *Registry) SetShared(o *Registry) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	for name, t := range o.tools {
-		if _, dup := r.tools[name]; !dup {
-			r.tools[name] = t
+	r.shared = o
+	r.mu.Unlock()
+}
+
+// all 返回本注册表和共用工具集合并后的工具。
+func (r *Registry) all() map[string]*Tool {
+	r.mu.RLock()
+	shared := r.shared
+	out := make(map[string]*Tool, len(r.tools))
+	for n, t := range r.tools {
+		out[n] = t
+	}
+	r.mu.RUnlock()
+	if shared != nil && shared != r {
+		for n, t := range shared.all() {
+			if _, dup := out[n]; !dup {
+				out[n] = t
+			}
 		}
 	}
+	return out
 }
 
 // Get 返回工具。
 func (r *Registry) Get(name string) (*Tool, bool) {
 	r.mu.RLock()
-	defer r.mu.RUnlock()
 	t, ok := r.tools[name]
+	shared := r.shared
+	r.mu.RUnlock()
+	if !ok && shared != nil && shared != r {
+		return shared.Get(name)
+	}
 	return t, ok
 }
 
 // Specs 返回给模型的工具定义；allow 非空时只返回其中的工具（按智能体配置裁剪工具集，减少误调用）。
 func (r *Registry) Specs(allow []string) []llm.ToolSpec {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
+	tools := r.all()
 	var names []string
 	if len(allow) == 0 {
-		for n := range r.tools {
+		for n := range tools {
 			names = append(names, n)
 		}
 	} else {
 		for _, n := range allow {
-			if _, ok := r.tools[n]; ok {
+			if _, ok := tools[n]; ok {
 				names = append(names, n)
 			}
 		}
@@ -115,17 +132,16 @@ func (r *Registry) Specs(allow []string) []llm.ToolSpec {
 	sort.Strings(names)
 	out := make([]llm.ToolSpec, 0, len(names))
 	for _, n := range names {
-		out = append(out, r.tools[n].Spec)
+		out = append(out, tools[n].Spec)
 	}
 	return out
 }
 
 // List 返回全部工具的描述。
 func (r *Registry) List() []Info {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	out := make([]Info, 0, len(r.tools))
-	for _, t := range r.tools {
+	tools := r.all()
+	out := make([]Info, 0, len(tools))
+	for _, t := range tools {
 		out = append(out, Info{Name: t.Spec.Name, Description: t.Spec.Description, Risk: t.Risk, Connector: t.Connector, Parameters: t.Spec.Parameters})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })

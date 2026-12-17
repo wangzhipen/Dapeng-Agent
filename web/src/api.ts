@@ -62,6 +62,7 @@ export const api = {
   get: <T>(path: string) => send<T>('GET', path),
   post: <T>(path: string, body: unknown = {}) => send<T>('POST', path, body),
   patch: <T>(path: string, body: unknown) => send<T>('PATCH', path, body),
+  put: <T>(path: string, body: unknown) => send<T>('PUT', path, body),
   del: <T>(path: string) => send<T>('DELETE', path),
   upload: <T>(path: string, form: FormData) =>
     fetch(path, { method: 'POST', headers: headers(false), body: form }).then((r) => handle<T>(r), networkError),
@@ -111,6 +112,67 @@ export interface Info {
   workspace: string
   role: Role
   storage: string
+}
+
+// ---- 平台配置 ----
+export interface ModelSettings {
+  provider: string
+  baseUrl: string
+  model: string
+  embedModel: string
+  embedBaseUrl: string
+  embedDim: number
+  updatedAt?: string
+  updatedBy?: string
+  apiKeyHint: string
+  embedApiKeyHint: string
+  source: 'ui' | 'env'
+  running: string
+  runningEmbedder: string
+  embedPending: boolean
+  providers: Record<string, string>
+}
+export interface ModelCheck {
+  ok: boolean
+  reply?: string
+  latencyMs: number
+  error?: string
+  embedOk: boolean
+  embedDim?: number
+  embedError?: string
+}
+export interface ConnectorStatus {
+  name: string
+  description: string
+  source: 'file' | 'ui' | 'sql'
+  baseUrl?: string
+  disabled: boolean
+  loaded: boolean
+  reason?: string
+  tools: string[]
+  spec?: string
+  updatedAt?: string
+  updatedBy?: string
+}
+export interface ConnectorVar {
+  name: string
+  secret: boolean
+  value?: string
+  hint?: string
+  updatedAt: string
+  updatedBy: string
+}
+export interface ConnectorsBody {
+  connectors: ConnectorStatus[]
+  vars: ConnectorVar[]
+  example: string
+}
+export interface ConnectorCheck {
+  ok: boolean
+  tool?: string
+  latencyMs: number
+  result?: string
+  error?: string
 }
 
 // ---- 账号与权限 ----
