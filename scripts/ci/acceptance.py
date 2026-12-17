@@ -544,8 +544,10 @@ def _():
     tr = admin.json("GET", "/api/traces?limit=50&kind=chat")
     items = tr if isinstance(tr, list) else tr.get("traces") or []
     assert items, "没有对话链路"
-    m = admin.json("GET", "/api/metrics")
+    m = admin.json("GET", "/api/metrics?hours=24")
     assert (m.get("totalTokens") or 0) > 0, "token 统计为 0"
+    done = admin.json("GET", "/api/traces?limit=20&kind=chat&status=done&hours=24")
+    assert done and all(x.get("status") == "done" for x in done), "按状态筛选链路不对"
     return f"{len(items)} 条链路，成功率 {float(m.get('successRate') or 0):.0%}，平均 {float(m.get('avgLatencyMs') or 0):.0f} ms，共 {m.get('totalTokens')} tokens"
 
 
@@ -560,7 +562,18 @@ def _():
     miss = [a for a in ("auth.login", "user.create", "apikey.create") if a not in platform]
     miss += [a for a in ("workspace.create", "kb.upload") if a not in space]
     assert not miss, f"缺少 {miss}；平台 {sorted(filter(None, platform))}，空间 {sorted(filter(None, space))}"
-    return f"平台 {len(platform)} 种操作、验收空间 {len(space)} 种操作都有记录"
+    # 筛选：动作前缀 + 时间范围 + 关键词
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    logins = entries(admin, f"/api/admin/audit?limit=50&action=auth.&since={today}")
+    assert logins and all(x.get("action", "").startswith("auth.") for x in logins), "按动作和时间筛选不对"
+    none = entries(admin, "/api/admin/audit?limit=50&q=" + urllib.request.quote("__没有这个关键词__"))
+    assert none == [], f"关键词筛选不对：{len(none)} 条"
+    # 导出 CSV
+    code, text, headers = admin.raw("GET", "/api/admin/audit?limit=100&format=csv")
+    assert code == 200 and "text/csv" in headers.get("Content-Type", ""), f"导出失败：{code}"
+    rows = text.lstrip("\ufeff").splitlines()
+    assert rows and rows[0].startswith("时间") and len(rows) > 1, "导出内容为空"
+    return f"平台 {len(platform)} 种操作、验收空间 {len(space)} 种操作都有记录；按时间和关键词筛选、导出 CSV（{len(rows) - 1} 行）正常"
 
 
 @check("运维", "在线备份")

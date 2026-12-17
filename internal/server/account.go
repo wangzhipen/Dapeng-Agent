@@ -1,10 +1,13 @@
 package server
 
 import (
+	"encoding/csv"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/wangzhipen/Dapeng-Agent/internal/audit"
 	"github.com/wangzhipen/Dapeng-Agent/internal/auth"
@@ -430,7 +433,24 @@ func (s *Server) workspaceAudit(w http.ResponseWriter, r *http.Request, c *call)
 func (s *Server) listAudit(w http.ResponseWriter, r *http.Request, ws string) {
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
-	entries, err := s.App.Audit.List(r.Context(), audit.Query{Workspace: ws, Action: q.Get("action"), Actor: q.Get("actor"), Limit: limit})
+	query := audit.Query{
+		Workspace: ws,
+		Action:    q.Get("action"),
+		Actor:     q.Get("actor"),
+		Result:    q.Get("result"),
+		Keyword:   strings.TrimSpace(q.Get("q")),
+		Limit:     limit,
+	}
+	var err error
+	if query.Since, err = parseAuditTime(q.Get("since"), false); err != nil {
+		writeErr(w, 400, err)
+		return
+	}
+	if query.Until, err = parseAuditTime(q.Get("until"), true); err != nil {
+		writeErr(w, 400, err)
+		return
+	}
+	entries, err := s.App.Audit.List(r.Context(), query)
 	if err != nil {
 		authErr(w, err)
 		return
@@ -438,5 +458,47 @@ func (s *Server) listAudit(w http.ResponseWriter, r *http.Request, ws string) {
 	if entries == nil {
 		entries = []audit.Entry{}
 	}
+	if q.Get("format") == "csv" {
+		writeAuditCSV(w, entries)
+		return
+	}
 	writeJSON(w, 200, entries)
+}
+
+// parseAuditTime 接受 RFC3339 时间或 YYYY-MM-DD 日期（按 UTC）。end 为 true 时日期取当天结束。
+func parseAuditTime(v string, end bool) (time.Time, error) {
+	if v == "" {
+		return time.Time{}, nil
+	}
+	if t, err := time.Parse(time.RFC3339, v); err == nil {
+		return t, nil
+	}
+	t, err := time.Parse("2006-01-02", v)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("时间格式不对：%s（应为 2026-01-31 或 RFC3339）", v)
+	}
+	if end {
+		t = t.AddDate(0, 0, 1)
+	}
+	return t, nil
+}
+
+func writeAuditCSV(w http.ResponseWriter, entries []audit.Entry) {
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="audit-`+time.Now().UTC().Format("20060102-150405")+`.csv"`)
+	_, _ = w.Write([]byte("\xEF\xBB\xBF")) // BOM，Excel 打开不乱码
+	cw := csv.NewWriter(w)
+	_ = cw.Write([]string{"时间(UTC)", "操作人", "操作人ID", "动作", "对象", "说明", "结果", "IP", "空间"})
+	for _, e := range entries {
+		_ = cw.Write([]string{e.Time.UTC().Format(time.RFC3339), csvSafe(e.Actor), e.ActorID, e.Action, csvSafe(e.Target), csvSafe(e.Detail), e.Result, e.IP, e.Workspace})
+	}
+	cw.Flush()
+}
+
+// csvSafe 防止表格软件把以 = + - @ 开头的内容当成公式执行。
+func csvSafe(v string) string {
+	if v != "" && strings.ContainsRune("=+-@\t\r", rune(v[0])) {
+		return "'" + v
+	}
+	return v
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/wangzhipen/Dapeng-Agent/internal/llm"
 	"github.com/wangzhipen/Dapeng-Agent/internal/prompt"
 	"github.com/wangzhipen/Dapeng-Agent/internal/rag"
+	"github.com/wangzhipen/Dapeng-Agent/internal/trace"
 	"github.com/wangzhipen/Dapeng-Agent/internal/workflow"
 )
 
@@ -347,11 +348,21 @@ func (s *Server) evalCases(w http.ResponseWriter, r *http.Request, c *call) {
 }
 
 func (s *Server) traces(w http.ResponseWriter, r *http.Request, c *call) {
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	if limit <= 0 || limit > 500 {
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	if limit <= 0 || limit > 1000 {
 		limit = 100
 	}
-	writeJSON(w, 200, c.RT.Traces.Recent(limit, r.URL.Query().Get("kind")))
+	f := trace.Filter{Kind: q.Get("kind"), Status: q.Get("status"), Keyword: q.Get("q"), Limit: limit}
+	if h, _ := strconv.Atoi(q.Get("hours")); h > 0 {
+		f.Since = time.Now().Add(-time.Duration(h) * time.Hour)
+	}
+	f.Feedback, _ = strconv.Atoi(q.Get("feedback"))
+	out := c.RT.Traces.Search(f)
+	if out == nil {
+		out = []trace.Record{}
+	}
+	writeJSON(w, 200, out)
 }
 
 func (s *Server) traceGet(w http.ResponseWriter, r *http.Request, c *call) {
