@@ -10,9 +10,13 @@ const SHOTS = process.env.E2E_SHOTS_DIR ?? path.join(__dirname, '..', 'screensho
 // 页面上出现的 JS 异常和控制台错误都算失败：客户用的时候也会碰到。
 export function watchErrors(page: Page): string[] {
   const errors: string[] = []
-  page.on('pageerror', (e) => errors.push(`页面异常：${e.message}`))
+  const add = (s: string) => {
+    errors.push(s)
+    console.log(`[浏览器] ${s}`) // 立即打印，测试中途失败时也能在日志里看到
+  }
+  page.on('pageerror', (e) => add(`页面异常：${e.message}\n${e.stack ?? ''}`))
   page.on('console', (m) => {
-    if (m.type() === 'error' && !/Failed to load resource: the server responded with a status of 4\d\d/.test(m.text())) errors.push(`控制台错误：${m.text()}`)
+    if (m.type() === 'error' && !/Failed to load resource: the server responded with a status of 4\d\d/.test(m.text())) add(`控制台错误：${m.text()}`)
   })
   return errors
 }

@@ -227,3 +227,6 @@ tr.dropped td { color: var(--muted); }
 /* 运维页的键值列表 */
 .kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 6px 24px; }
 .kv .muted { display: inline-block; min-width: 7em; }
+
+.card.crash { border-color: #f3c4c4; }
+.card.crash pre { white-space: pre-wrap; background: #fff5f5; color: #a12b2b; padding: 10px; border-radius: 6px; max-height: 240px; overflow: auto; }

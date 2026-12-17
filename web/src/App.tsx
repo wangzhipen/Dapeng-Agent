@@ -13,6 +13,7 @@ import AuditPage from './pages/Audit'
 import AccountPage from './pages/Account'
 import AdminPage from './pages/Admin'
 import { ChangePasswordForm, LoginPage } from './pages/Login'
+import { ErrorBoundary } from './ErrorBoundary'
 
 interface PageDef {
   id: string
@@ -211,17 +212,19 @@ function Shell({ me, reload }: { me: Me; reload: () => void }) {
           </div>
         </aside>
         <main className="main">
-          {active === 'chat' && <ChatPage />}
-          {active === 'kb' && <KnowledgePage />}
-          {active === 'prompts' && <PromptsPage />}
-          {active === 'workflows' && <WorkflowsPage />}
-          {active === 'eval' && <EvalPage />}
-          {active === 'frameworks' && <FrameworksPage />}
-          {active === 'observe' && <ObservePage />}
-          {active === 'members' && <MembersPage />}
-          {active === 'audit' && <AuditPage />}
-          {active === 'admin' && <AdminPage />}
-          {active === 'account' && <AccountPage />}
+          <ErrorBoundary key={active} area={active}>
+            {active === 'chat' && <ChatPage />}
+            {active === 'kb' && <KnowledgePage />}
+            {active === 'prompts' && <PromptsPage />}
+            {active === 'workflows' && <WorkflowsPage />}
+            {active === 'eval' && <EvalPage />}
+            {active === 'frameworks' && <FrameworksPage />}
+            {active === 'observe' && <ObservePage />}
+            {active === 'members' && <MembersPage />}
+            {active === 'audit' && <AuditPage />}
+            {active === 'admin' && <AdminPage />}
+            {active === 'account' && <AccountPage />}
+          </ErrorBoundary>
         </main>
       </div>
     </SessionContext.Provider>
