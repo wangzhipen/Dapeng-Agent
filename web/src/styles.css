@@ -648,10 +648,12 @@ button.wf-subcard-head { border: none; background: transparent; box-shadow: none
 }
 
 /* 对话页标题：说明文字不被下拉框挤成窄列，放不下时下拉框换到下一行 */
-.chat-main .page-head { flex-wrap: wrap; row-gap: 10px; }
-.chat-main .page-head > .page-title { flex: 1 1 340px; }
-.chat-main .page-head > .row { flex-wrap: nowrap; }
-@media (min-width: 761px) { .chat-main .page-head select { max-width: 260px; } }
+@media (min-width: 761px) {
+  .chat-main .page-head { flex-wrap: wrap; row-gap: 10px; }
+  .chat-main .page-head > .page-title { flex: 1 1 340px; }
+  .chat-main .page-head > .row { flex-wrap: nowrap; }
+  .chat-main .page-head select { max-width: 260px; }
+}
 
 /* ---------- 响应式 ---------- */
 @media (min-width: 761px) {

@@ -140,7 +140,7 @@ test('完整功能巡检', async ({ page }, info) => {
     await page.getByRole('button', { name: '新建流程' }).click()
     await page.getByLabel('流程名称').fill('浏览器验收流程')
     await page.getByLabel('流程 ID').fill(id)
-    await page.getByRole('button', { name: '创建' }).click()
+    await page.getByRole('button', { name: '创建', exact: true }).click()
     await expect(page.locator('.wf-title')).toContainText(id)
     await page.locator('.wf-palette').getByRole('button', { name: '代码' }).click()
     await page.getByLabel('代码').fill('return [1, 2, 3].map((x) => x * 2)')
