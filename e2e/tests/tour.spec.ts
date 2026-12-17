@@ -146,7 +146,7 @@ test('完整功能巡检', async ({ page }, info) => {
     await expect(page.locator('.wf-canvas .wf-node')).toHaveCount(2)
     await page.locator('.wf-canvas .wf-node', { hasText: '结束' }).click()
     await page.locator('.wf-palette').getByRole('button', { name: '代码' }).click()
-    await page.getByLabel('代码').fill('return [1, 2, 3].map((x) => x * 2)')
+    await page.locator('.wf-inspector').getByRole('textbox', { name: '代码' }).fill('return [1, 2, 3].map((x) => x * 2)')
     await page.locator('.wf-canvas .wf-node', { hasText: '结束' }).click()
     await page.locator('.wf-inspector').getByLabel('流程结果').fill('{{steps.code1}}')
     await expect(page.locator('.wf-canvas .wf-node')).toHaveCount(3)
