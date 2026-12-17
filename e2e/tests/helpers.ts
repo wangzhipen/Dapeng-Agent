@@ -36,7 +36,9 @@ export async function open(page: Page, hash: string, heading: string | RegExp) {
 }
 
 export async function tab(page: Page, name: string) {
-  await page.locator('.tabs, .seg').getByRole('button', { name, exact: true }).first().click()
+  // 选项卡可能是普通按钮，也可能带 role="tab"；按按钮上的文字精确匹配
+  const re = new RegExp(`^\\s*${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`)
+  await page.locator('.tabs, .seg').locator('button').filter({ hasText: re }).first().click()
 }
 
 // 截整页图，文件名带项目名（desktop / mobile），方便验收报告引用。
