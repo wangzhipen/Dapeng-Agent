@@ -218,6 +218,9 @@ button.link.danger:hover:not(:disabled) { background: var(--bad-soft); }
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .card-head h3 { margin: 0; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+/* 知识库：导入区窄一些，文档列表多留空间 */
+.kb-docs-grid { display: grid; grid-template-columns: minmax(300px, 380px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.nowrap { white-space: nowrap; }
 .split { display: flex; gap: 16px; align-items: flex-start; }
 .list { width: 260px; flex-shrink: 0; display: flex; flex-direction: column; gap: 6px; }
 .list-item {
@@ -332,10 +335,19 @@ td.actions { white-space: nowrap; }
 .risk.danger { background: var(--bad-soft); color: var(--bad-text); }
 .confirm-card { border: 1px solid var(--warn); background: var(--warn-soft); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
 .confirm-card pre { background: var(--panel); }
-.confirm-title { font-weight: 600; color: var(--warn-text); }
+.confirm-title { font-weight: 600; color: var(--warn-text); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.confirm-args { width: 100%; border-collapse: collapse; background: var(--panel); border-radius: 8px; overflow: hidden; font-size: 13px; }
+.confirm-args th { width: 88px; text-align: left; font-weight: 500; color: var(--muted); padding: 6px 10px; vertical-align: top; white-space: nowrap; }
+.confirm-args td { padding: 6px 10px; word-break: break-word; white-space: pre-wrap; }
+.confirm-args tr + tr th, .confirm-args tr + tr td { border-top: 1px solid var(--border); }
+.confirm-raw summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 .citations { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
 .citations details { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 7px 12px; }
 .citations summary { cursor: pointer; color: var(--text-2); }
+.citations-head { font-size: 12px; color: var(--muted); font-weight: 500; }
+.citations .citations-more { background: transparent; border: 1px dashed var(--border); }
+.citations .citations-more > .citations { margin-top: 6px; }
+.citations .citations-more summary { color: var(--muted); }
 .meta { display: flex; gap: 12px; align-items: center; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
 .composer { display: flex; gap: 10px; align-items: flex-end; border: 1px solid var(--border-strong); background: var(--panel); border-radius: 14px; padding: 8px 8px 8px 12px; box-shadow: var(--shadow); }
 .composer:focus-within { border-color: var(--primary); box-shadow: var(--ring); }
@@ -392,7 +404,8 @@ tr.dropped td { color: var(--muted); }
 .piece-text { white-space: pre-wrap; font-size: 13px; }
 .overlap { background: var(--primary-soft); }
 .inline-form { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; }
-.inline-form .field input, .inline-form .field select { min-width: 90px; }
+.inline-form .field input:not([type='checkbox']):not([type='radio']), .inline-form .field select { min-width: 90px; }
+.inline-form .field .check { color: var(--text-2); font-weight: 400; font-size: 13px; }
 .best td { font-weight: 600; }
 .delta.up { color: var(--ok-text); }
 .delta.down { color: var(--bad-text); }
@@ -600,6 +613,10 @@ button.wf-subcard-head { border: none; background: transparent; box-shadow: none
 .wf-steps summary { display: flex; align-items: center; gap: 8px; padding: 7px 10px; cursor: pointer; list-style: none; }
 .wf-steps summary::-webkit-details-marker { display: none; }
 .wf-steps summary .status { margin-left: auto; }
+.wf-step-running-row { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border: 1px dashed var(--warn); border-radius: 8px; background: var(--warn-soft); }
+.wf-step-running-row .status { margin-left: auto; }
+.wf-dot.running { animation: wf-pulse 1s ease-in-out infinite; }
+@keyframes wf-pulse { 50% { opacity: .35; } }
 .wf-steps details > :not(summary) { margin: 0 10px 8px; }
 .wf-steps-name { font-weight: 600; font-size: 13px; }
 .wf-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; background: var(--faint); flex-shrink: 0; margin-left: 4px; }
@@ -664,7 +681,7 @@ button.wf-subcard-head { border: none; background: transparent; box-shadow: none
   .page-head select { max-width: 300px; text-overflow: ellipsis; }
 }
 @media (max-width: 1100px) {
-  .grid2 { grid-template-columns: 1fr; }
+  .grid2, .kb-docs-grid { grid-template-columns: 1fr; }
   .stats { grid-template-columns: repeat(3, 1fr); }
   .chat-side { display: none; }
 }
@@ -713,3 +730,7 @@ label.search input:focus { box-shadow: none; }
 .table-wrap { overflow-x: auto; max-width: 100%; }
 .list-foot { margin-top: 10px; }
 .nowrap { white-space: nowrap; }
+
+/* 侧栏模型名：一行显示，过长截断，悬停看全名 */
+.sidebar-model { display: flex; align-items: center; gap: 4px; min-width: 0; white-space: nowrap; }
+.sidebar-model b { overflow: hidden; text-overflow: ellipsis; min-width: 0; }

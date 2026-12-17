@@ -474,22 +474,52 @@ func newID() string {
 
 // Start 启动一次运行，同步执行到结束或遇到审批节点。
 func (e *Engine) Start(ctx context.Context, workflowID string, inputs map[string]string, triggerBy string) (Run, error) {
+	return e.StartWith(ctx, workflowID, inputs, triggerBy, false)
+}
+
+// StartWith 和 Start 一样；async 为 true 时创建运行后立即返回（状态 running），在后台执行，
+// 调用方用 Get 轮询每一步的进度。后台执行不随请求结束而取消，最长 AsyncTimeout。
+func (e *Engine) StartWith(ctx context.Context, workflowID string, inputs map[string]string, triggerBy string, async bool) (Run, error) {
 	d, ok := e.Def(workflowID)
 	if !ok {
 		return Run{}, ErrNotFound
 	}
-	return e.start(ctx, d, inputs, triggerBy, false)
+	return e.start(ctx, d, inputs, triggerBy, false, async)
 }
 
 // TestRun 用编辑器里还没保存的草稿试运行一次。写操作照样要审批。
 func (e *Engine) TestRun(ctx context.Context, d Definition, inputs map[string]string, triggerBy string) (Run, error) {
+	return e.TestRunWith(ctx, d, inputs, triggerBy, false)
+}
+
+// TestRunWith 是可以后台执行的 TestRun，见 StartWith。
+func (e *Engine) TestRunWith(ctx context.Context, d Definition, inputs map[string]string, triggerBy string, async bool) (Run, error) {
 	if err := Validate(d); err != nil {
 		return Run{}, err
 	}
-	return e.start(ctx, d, inputs, triggerBy, true)
+	return e.start(ctx, d, inputs, triggerBy, true, async)
 }
 
-func (e *Engine) start(ctx context.Context, d Definition, inputs map[string]string, triggerBy string, test bool) (Run, error) {
+// AsyncTimeout 是后台执行一次运行的最长时间。
+const AsyncTimeout = 15 * time.Minute
+
+// background 在后台继续执行 run：脱离请求的取消信号，但保留上下文里的值（操作人、工作空间等）。
+func (e *Engine) background(ctx context.Context, d Definition, run *Run, fn func(ctx context.Context)) {
+	bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), AsyncTimeout)
+	go func() {
+		defer cancel()
+		defer func() {
+			if p := recover(); p != nil {
+				e.finish(run, "failed", fmt.Sprintf("执行出错: %v", p))
+				e.publish(run)
+			}
+		}()
+		fn(bg)
+		e.publish(run)
+	}()
+}
+
+func (e *Engine) start(ctx context.Context, d Definition, inputs map[string]string, triggerBy string, test, async bool) (Run, error) {
 	if inputs == nil {
 		inputs = map[string]string{}
 	}
@@ -511,13 +541,22 @@ func (e *Engine) start(ctx context.Context, d Definition, inputs map[string]stri
 		snap := d
 		run.Definition = &snap
 	}
-	e.publish(run)
+	snap := e.publish(run)
+	if async {
+		e.background(ctx, d, run, func(ctx context.Context) { e.execute(ctx, d, run) })
+		return snap, nil
+	}
 	e.execute(ctx, d, run)
 	return e.publish(run), nil
 }
 
 // Approve 处理审批：approve=true 继续执行，false 结束运行。
 func (e *Engine) Approve(ctx context.Context, runID string, approve bool, note string) (Run, error) {
+	return e.ApproveWith(ctx, runID, approve, note, false)
+}
+
+// ApproveWith 和 Approve 一样；async 为 true 时同意后立即返回，后续步骤在后台执行，见 StartWith。
+func (e *Engine) ApproveWith(ctx context.Context, runID string, approve bool, note string, async bool) (Run, error) {
 	e.mu.Lock()
 	published, ok := e.runs[runID]
 	if !ok {
@@ -552,23 +591,32 @@ func (e *Engine) Approve(ctx context.Context, runID string, approve bool, note s
 	}
 	step := d.Steps[i]
 	run.Status = "running"
-	if step.Type == "tool" || step.Type == "http" {
-		// 审批通过后才真正执行写操作
-		run.Steps = run.Steps[:len(run.Steps)-1]
-		if step.Type == "tool" {
-			e.runTool(ctx, d, run, step, true)
+	cont := func(ctx context.Context) {
+		if step.Type == "tool" || step.Type == "http" {
+			// 审批通过后才真正执行写操作
+			run.Steps = run.Steps[:len(run.Steps)-1]
+			if step.Type == "tool" {
+				e.runTool(ctx, d, run, step, true)
+			} else {
+				e.runHTTP(ctx, d, run, step, true)
+			}
 		} else {
-			e.runHTTP(ctx, d, run, step, true)
+			last.Status = "succeeded"
+			last.Output = map[string]any{"approved": true, "note": note}
+			run.outputs[step.ID] = last.Output
+			run.Current = nextOf(d, step)
 		}
-	} else {
-		last.Status = "succeeded"
-		last.Output = map[string]any{"approved": true, "note": note}
-		run.outputs[step.ID] = last.Output
-		run.Current = nextOf(d, step)
+		if run.Status == "running" {
+			e.execute(ctx, d, run)
+		}
 	}
-	if run.Status == "running" {
-		e.execute(ctx, d, run)
+	if async {
+		run.Current = step.ID
+		snap := e.publish(run)
+		e.background(ctx, d, run, cont)
+		return snap, nil
 	}
+	cont(ctx)
 	return e.publish(run), nil
 }
 
@@ -846,8 +894,16 @@ func (e *Engine) record(run *Run) {
 	if run.Output != nil {
 		rec.Answer = truncate(asString(run.Output), 2000)
 	}
+	d, _ := e.defFor(run)
 	for _, s := range run.Steps {
 		st := trace.Step{Type: s.Type, Name: firstNonEmpty(s.Name, s.ID), Error: s.Error, DurationMS: s.DurationMS}
+		// 工具节点按工具名记，运行监控里的「工具调用统计」才能和对话里的调用合在一起；节点名放进输入里
+		if s.Type == "tool" {
+			if i := indexOf(d, s.ID); i >= 0 && d.Steps[i].Tool != "" {
+				st.Name = d.Steps[i].Tool
+				st.Input = "节点：" + firstNonEmpty(s.Name, s.ID)
+			}
+		}
 		if s.Output != nil {
 			st.Output = truncate(asString(s.Output), 500)
 		}

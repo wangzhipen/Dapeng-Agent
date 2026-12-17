@@ -125,6 +125,8 @@ func (kb *KB) ingest(ctx context.Context, title, source, text string, tags []str
 	if text == "" {
 		return Document{}, errors.New("文档内容为空")
 	}
+	// 疑似密码、密钥先遮盖再入库：检索结果会原样展示给空间里的所有人，也会发给大模型
+	text, redacted := RedactSecrets(text)
 	if source == "" {
 		source = title
 	}
@@ -163,7 +165,7 @@ func (kb *KB) ingest(ctx context.Context, title, source, text string, tags []str
 	if err != nil {
 		return Document{}, fmt.Errorf("向量化失败: %w", err)
 	}
-	doc := Document{ID: id, Title: title, Source: source, Tags: tags, Chunks: len(pieces), Runes: textutil.RuneLen(text), Hash: hash, CreatedAt: time.Now().UTC()}
+	doc := Document{ID: id, Title: title, Source: source, Tags: tags, Chunks: len(pieces), Runes: textutil.RuneLen(text), Hash: hash, CreatedAt: time.Now().UTC(), Redacted: redacted}
 	if !created.IsZero() {
 		doc.CreatedAt = created
 	}

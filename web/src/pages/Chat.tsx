@@ -36,6 +36,20 @@ interface Msg {
 
 const RISK: Record<string, string> = { read: '只读', write: '写操作', danger: '高危' }
 
+// 参数名的显示文字：优先用工具参数说明里第一个标点前的部分，例如「标题」；没有说明时用常见字段的中文名。
+const ARG_NAMES: Record<string, string> = {
+  title: '标题', description: '描述', category: '类别', priority: '优先级', assignee: '负责人', status: '状态',
+  id: '编号', ticket_id: '工单号', order_id: '订单号', host: '主机', name: '名称', reason: '原因', comment: '备注',
+}
+function argLabel(tools: ToolInfo[], tool: string, key: string): string {
+  const desc = tools.find((t) => t.name === tool)?.parameters?.properties?.[key]?.description?.trim()
+  if (desc) {
+    const short = desc.split(/[（(，,。；;：:\s]/)[0]
+    if (short && short.length <= 8) return short
+  }
+  return ARG_NAMES[key] ?? key
+}
+
 export default function ChatPage() {
   const canConfirm = atLeast(useSession().role, 'member')
   const toast = useToast()
@@ -294,8 +308,24 @@ export default function ChatPage() {
               )}
               {m.pending && (
                 <div className="confirm-card">
-                  <div className="confirm-title">需要你确认：{m.pending.summary}</div>
-                  <pre>{JSON.stringify(m.pending.args, null, 2)}</pre>
+                  <div className="confirm-title">
+                    <span className={`risk ${m.pending.risk}`}>{RISK[m.pending.risk] ?? m.pending.risk}</span>
+                    需要你确认：{m.pending.summary}
+                  </div>
+                  <table className="confirm-args">
+                    <tbody>
+                      {Object.entries(m.pending.args ?? {}).map(([k, v]) => (
+                        <tr key={k}>
+                          <th>{argLabel(tools, m.pending!.tool, k)}</th>
+                          <td>{typeof v === 'string' ? v : JSON.stringify(v)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <details className="confirm-raw">
+                    <summary>查看原始参数（{m.pending.tool}）</summary>
+                    <pre>{JSON.stringify(m.pending.args, null, 2)}</pre>
+                  </details>
                   <div className="row end">
                     <button onClick={() => confirm(m, false)} disabled={busy || !canConfirm}>拒绝</button>
                     <button className="primary" onClick={() => confirm(m, true)} disabled={busy || !canConfirm}>确认执行</button>
@@ -303,19 +333,7 @@ export default function ChatPage() {
                   </div>
                 </div>
               )}
-              {m.citations && m.citations.length > 0 && (
-                <div className="citations">
-                  {m.citations.map((c) => (
-                    <details key={c.n}>
-                      <summary>
-                        [{c.n}] {c.title}{c.heading ? ` › ${c.heading.split(' > ').pop()}` : ''} <span className="muted">相关度 {c.score.toFixed(2)}</span>
-                      </summary>
-                      <p>{c.text}</p>
-                      <small className="muted">{c.source}</small>
-                    </details>
-                  ))}
-                </div>
-              )}
+              {m.citations && m.citations.length > 0 && <Citations hits={m.citations} answer={m.content} />}
               {m.error && <div className="bubble error">出错了：{m.error}</div>}
               {m.stopped && <div className="muted small">已停止生成</div>}
               {m.role === 'assistant' && !busy && (m.meta?.durationMs !== undefined || m.stopped || m.error) && (
@@ -357,7 +375,7 @@ export default function ChatPage() {
                 send()
               }
             }}
-            placeholder="输入问题，Enter 发送，Shift+Enter 换行"
+            placeholder={window.matchMedia?.('(pointer: coarse)').matches ? '输入问题' : '输入问题，Enter 发送，Shift+Enter 换行'}
             rows={2}
           />
           {busy ? (
@@ -388,6 +406,34 @@ export default function ChatPage() {
           ))}
         <p className="muted small">写操作和高危操作执行前会弹出确认卡片，确认后才会真正执行。</p>
       </aside>
+    </div>
+  )
+}
+
+// 引用来源：回答里用 [n] 引用到的排在前面；检索到但没被引用的折叠起来，避免一堆不相干的资料。
+function Citations({ hits, answer }: { hits: Hit[]; answer: string }) {
+  const used = new Set(Array.from(answer.matchAll(/\[(\d+)\]/g), (x) => Number(x[1])))
+  const cited = used.size ? hits.filter((h) => used.has(h.n)) : hits
+  const rest = used.size ? hits.filter((h) => !used.has(h.n)) : []
+  const item = (c: Hit) => (
+    <details key={c.n}>
+      <summary>
+        [{c.n}] {c.title}{c.heading ? ` › ${c.heading.split(' > ').pop()}` : ''} <span className="muted">相关度 {c.score.toFixed(2)}</span>
+      </summary>
+      <p>{c.text}</p>
+      <small className="muted">{c.source}</small>
+    </details>
+  )
+  return (
+    <div className="citations">
+      {cited.length > 0 && <div className="citations-head">引用来源</div>}
+      {cited.map(item)}
+      {rest.length > 0 && (
+        <details className="citations-more">
+          <summary>另外检索到 {rest.length} 条资料，回答中没有引用</summary>
+          <div className="citations">{rest.map(item)}</div>
+        </details>
+      )}
     </div>
   )
 }

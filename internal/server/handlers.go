@@ -133,7 +133,11 @@ func (s *Server) kbAdd(w http.ResponseWriter, r *http.Request, c *call) {
 		return
 	}
 	doc, err := c.RT.KB.Ingest(r.Context(), req.Title, req.Source, req.Text, req.Tags)
-	c.audit(s, r, "kb.add", req.Title, req.Source, err)
+	detail := req.Source
+	if doc.Redacted > 0 {
+		detail = strings.TrimPrefix(fmt.Sprintf("%s，自动遮盖 %d 处疑似密码/密钥", req.Source, doc.Redacted), "，")
+	}
+	c.audit(s, r, "kb.add", req.Title, detail, err)
 	if err != nil {
 		writeErr(w, 400, err)
 		return
@@ -173,7 +177,11 @@ func (s *Server) kbUpload(w http.ResponseWriter, r *http.Request, c *call) {
 		title = strings.TrimSuffix(name, path.Ext(name))
 	}
 	doc, err := c.RT.KB.Ingest(r.Context(), title, "upload/"+name, parsed.Text, nil)
-	c.audit(s, r, "kb.upload", name, fmt.Sprintf("%s，%d 字节，%d 字", parsed.Kind, len(data), utf8.RuneCountInString(parsed.Text)), err)
+	detail := fmt.Sprintf("%s，%d 字节，%d 字", parsed.Kind, len(data), utf8.RuneCountInString(parsed.Text))
+	if doc.Redacted > 0 {
+		detail += fmt.Sprintf("，自动遮盖 %d 处疑似密码/密钥", doc.Redacted)
+	}
+	c.audit(s, r, "kb.upload", name, detail, err)
 	if err != nil {
 		writeErr(w, 400, err)
 		return
@@ -235,12 +243,13 @@ func (s *Server) promptActive(w http.ResponseWriter, r *http.Request, c *call) {
 func (s *Server) workflowRun(w http.ResponseWriter, r *http.Request, c *call) {
 	var req struct {
 		Inputs map[string]string `json:"inputs"`
+		Async  bool              `json:"async"` // 立即返回，后台执行；前端轮询 /api/workflow-runs/{id} 看进度
 	}
 	if err := decode(r, &req); err != nil {
 		writeErr(w, 400, err)
 		return
 	}
-	run, err := c.RT.Workflows.Start(r.Context(), r.PathValue("id"), req.Inputs, "manual:"+actorName(c.P.User))
+	run, err := c.RT.Workflows.StartWith(r.Context(), r.PathValue("id"), req.Inputs, "manual:"+actorName(c.P.User), req.Async)
 	c.audit(s, r, "workflow.run", r.PathValue("id"), "", err)
 	if err != nil {
 		code := 400
@@ -266,12 +275,13 @@ func (s *Server) workflowApprove(w http.ResponseWriter, r *http.Request, c *call
 	var req struct {
 		Approve bool   `json:"approve"`
 		Note    string `json:"note"`
+		Async   bool   `json:"async"`
 	}
 	if err := decode(r, &req); err != nil {
 		writeErr(w, 400, err)
 		return
 	}
-	run, err := c.RT.Workflows.Approve(r.Context(), r.PathValue("id"), req.Approve, req.Note)
+	run, err := c.RT.Workflows.ApproveWith(r.Context(), r.PathValue("id"), req.Approve, req.Note, req.Async)
 	action := "workflow.reject"
 	if req.Approve {
 		action = "workflow.approve"

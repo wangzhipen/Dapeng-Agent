@@ -90,7 +90,7 @@ export default function ObservePage() {
         <div className="stats">
           <div className="stat"><small>{windowName}运行</small><b>{m.runs}</b></div>
           <div className="stat"><small>成功率</small><b>{m.finished ? pct(m.successRate) : '-'}</b>{(!!m.pending || !!m.declined) && <small className="muted">{[m.pending ? `${m.pending} 次进行中或等确认` : '', m.declined ? `${m.declined} 次被用户拒绝或停止` : ''].filter(Boolean).join('，')}，不计入</small>}</div>
-          <div className="stat"><small>平均 / P95 延迟</small><b>{fmtMs(Math.round(m.avgLatencyMs))} / {fmtMs(m.p95LatencyMs)}</b></div>
+          <div className="stat"><small>平均延迟</small><b className="nowrap">{fmtMs(Math.round(m.avgLatencyMs))}</b><small className="muted">P95 {fmtMs(m.p95LatencyMs)}</small></div>
           <div className="stat"><small>平均 token</small><b>{Math.round(m.avgTokens)}</b></div>
           <div className="stat"><small>带引用的回答</small><b>{pct(m.withCitationRate)}</b></div>
           <div className="stat"><small>用户好评率</small><b>{m.feedbackCount ? pct(m.positiveRate) : '-'}</b><small className="muted">{m.feedbackCount} 条反馈</small></div>

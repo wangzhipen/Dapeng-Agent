@@ -4,6 +4,18 @@ import Markdown from '../../Markdown'
 import { Icon, Spinner } from '../../ui'
 import { show } from './fields'
 import { meta } from './model'
+import { useEffect, useState } from 'react'
+
+// 当前步骤已经跑了多久（从挂载时开始计；第一步按运行创建时间算）
+function Elapsed({ since }: { since?: string }) {
+  const [start] = useState(() => (since ? new Date(since).getTime() : Date.now()))
+  const [now, setNow] = useState(Date.now())
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 500)
+    return () => clearInterval(t)
+  }, [])
+  return <>已运行 {Math.max(0, Math.round((now - start) / 1000))} 秒</>
+}
 
 export const RUN_STATUS: Record<string, string> = {
   running: '运行中',
@@ -57,15 +69,19 @@ export function RunForm({
       {missing.length > 0 && <small className="muted">还需要填写：{missing.join('、')}</small>}
       <div className="row">
         <button className="primary" onClick={dirty ? onTest : onRun} disabled={busy || !canRun || missing.length > 0} title={canRun ? '' : '只读成员不能运行工作流'}>
-          {busy ? <Spinner /> : <Icon name="play" size={14} />} {dirty ? '试运行草稿' : '开始运行'}
+          {busy ? <Spinner /> : <Icon name="play" size={14} />} {dirty ? '试运行草稿' : '运行已保存版本'}
         </button>
         {!dirty && (
-          <button onClick={onTest} disabled={busy || !canRun || missing.length > 0} title="不保存运行记录到正式版本，用当前编辑器里的内容试跑">
+          <button onClick={onTest} disabled={busy || !canRun || missing.length > 0} title="用当前编辑器里的内容试跑，运行记录标记为试运行">
             试运行
           </button>
         )}
       </div>
-      {dirty && <small className="muted">有未保存的修改，会按编辑器里的内容试运行，不影响正式版本。</small>}
+      {dirty ? (
+        <small className="muted">有未保存的修改，会按编辑器里的内容试运行，不影响正式版本。</small>
+      ) : (
+        <small className="muted">「运行已保存版本」按当前生效版本执行，和定时、Webhook 触发一样；「试运行」用编辑器里的内容，记录标为试运行，方便调试。写操作两种方式都要审批。</small>
+      )}
     </div>
   )
 }
@@ -87,6 +103,10 @@ export function RunView({
 }) {
   const name = (id: string) => def?.steps.find((s) => s.id === id)?.name || id
   const total = run.steps.reduce((n, s) => n + (s.durationMs || 0), 0)
+  // 正在执行的步骤：已完成的步骤里还没有它
+  const running = run.status === 'running' && run.current && run.current !== 'end' && !run.steps.some((s) => s.id === run.current && s.status !== 'waiting_approval')
+    ? def?.steps.find((s) => s.id === run.current)
+    : undefined
   return (
     <div className="wf-runview">
       <div className="row between">
@@ -127,6 +147,16 @@ export function RunView({
             </li>
           )
         })}
+        {running && (
+          <li key={`running-${running.id}`} className="wf-step-running">
+            <div className="wf-step-running-row">
+              <span className="wf-dot running" aria-hidden="true" />
+              <span className="wf-steps-name">{running.name || running.id}</span>
+              <small className="muted">{meta(running.type).label} · <Elapsed since={run.steps.length ? undefined : run.createdAt} /></small>
+              <span className="status running">运行中</span>
+            </div>
+          </li>
+        )}
       </ol>
       {run.output !== undefined && run.output !== null && (
         <>

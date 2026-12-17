@@ -99,6 +99,11 @@ export default function DebugPanel({ cfg }: { cfg: KBConfigView | null }) {
           <p className="small">
             <span className="muted">问题分词：</span>
             {trace.tokens.length === 0 ? <span className="muted">（没有可用于关键词匹配的词）</span> : trace.tokens.map((t) => <span key={t} className="chip">{t}</span>)}
+            {trace.tokens.some((t) => /[\u4e00-\u9fff]{2}/.test(t)) && (
+              <span className="muted" title="关键词召回（BM25）不依赖词典：中文按相邻两个字切成重叠的词元，所以会出现「码输」「错几」这样的组合，命中越多的片段排得越靠前。">
+                （中文按相邻两字切分，ⓘ）
+              </span>
+            )}
           </p>
           <p className="muted small">
             向量模型 {trace.embedder} · 存储 {trace.store} · 每路召回 {trace.recall} 条

@@ -78,6 +78,16 @@ export default function FrameworksPage() {
   )
 }
 
+// 把连接错误翻译成一句人话，原始错误放在「技术细节」里
+function fwHint(err?: string): string {
+  const e = (err ?? '').toLowerCase()
+  if (e.includes('no such host') || e.includes('server misbehaving') || e.includes('lookup')) return '找不到 agent-py 服务：服务没有启动，或者地址写错了。'
+  if (e.includes('connection refused')) return 'agent-py 服务没有在监听：可能正在启动，或者已经退出。'
+  if (e.includes('timeout') || e.includes('deadline')) return 'agent-py 服务响应超时：服务可能正忙或卡住了。'
+  if (e.includes('401') || e.includes('403') || e.includes('token')) return '服务令牌不一致：Go 后端和 agent-py 的 PY_SERVICE_TOKEN 需要填同一个值。'
+  return 'LangChain / LlamaIndex 服务（agent-py）连不上，其他功能不受影响。'
+}
+
 function StatusCard({ s }: { s: FrameworksStatus }) {
   if (!s.configured) {
     return (
@@ -93,9 +103,19 @@ function StatusCard({ s }: { s: FrameworksStatus }) {
   if (!s.online) {
     return (
       <section className="card">
-        <h3>框架服务连不上</h3>
-        <p className="error small">{s.error}</p>
-        <p className="muted small">请确认 agent-py 服务在运行，且 PY_AGENT_URL 指向的地址可以访问。</p>
+        <h3>框架服务暂时不可用</h3>
+        <p className="small">{fwHint(s.error)}</p>
+        <ul className="muted small">
+          <li>Docker 部署：在服务器上执行 <code>docker compose ps agent-py</code> 看服务是否在运行，没有就执行 <code>docker compose up -d agent-py</code>。</li>
+          <li>单独部署：确认 agent-py 已启动，且 Go 后端的 PY_AGENT_URL 指向的地址可以访问。</li>
+          <li>服务刚启动时需要十几秒加载模型和索引，稍后点右上角「刷新状态」。</li>
+        </ul>
+        {s.error && (
+          <details className="small">
+            <summary className="muted">技术细节</summary>
+            <pre>{s.error}</pre>
+          </details>
+        )}
       </section>
     )
   }

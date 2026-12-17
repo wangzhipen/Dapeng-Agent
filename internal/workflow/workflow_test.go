@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wangzhipen/Dapeng-Agent/internal/store"
 )
@@ -298,5 +299,55 @@ func TestYAMLRoundTrip(t *testing.T) {
 	}
 	if _, err := FromYAML("id: [oops"); err == nil {
 		t.Fatal("坏 YAML 应报错")
+	}
+}
+
+// 后台执行：请求立即返回 running，取消请求不影响执行，轮询能看到最终结果；审批后的后续步骤同样在后台执行。
+func TestAsyncRunAndApprove(t *testing.T) {
+	var hits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+	d := Definition{ID: "bg", Steps: []Step{
+		{ID: "wait", Type: "code", Code: "var s = Date.now(); while (Date.now() - s < 150) {} return 1"},
+		{ID: "push", Type: "http", Method: "POST", URL: srv.URL + "/notify"},
+		{ID: "fin", Type: "end", Output: "{{steps.push.status}}"},
+	}}
+	e := newTestEngine(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	run, err := e.TestRunWith(ctx, d, nil, "test", true)
+	cancel() // 请求结束
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Status != "running" || run.Current != "wait" {
+		t.Fatalf("应立即返回运行中：%s %s", run.Status, run.Current)
+	}
+	poll := func(want string) Run {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if r, ok := e.Get(run.ID); ok && r.Status == want {
+				return r
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		r, _ := e.Get(run.ID)
+		t.Fatalf("等不到状态 %s，现在是 %s：%s", want, r.Status, r.Error)
+		return r
+	}
+	poll("waiting_approval")
+	run, err = e.ApproveWith(context.Background(), run.ID, true, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Status != "running" {
+		t.Fatalf("审批后应立即返回运行中：%s", run.Status)
+	}
+	done := poll("succeeded")
+	if hits != 1 || asString(done.Output) != "200" {
+		t.Fatalf("审批后应发送一次：hits=%d output=%v", hits, done.Output)
 	}
 }

@@ -58,8 +58,11 @@ func (c *call) audit(s *Server, r *http.Request, action, target, detail string, 
 		if errors.Is(err, auth.ErrForbidden) {
 			e.Result = "denied"
 		}
+		// 失败时总是记下原因，排查时不用再翻服务端日志
 		if e.Detail == "" {
 			e.Detail = err.Error()
+		} else {
+			e.Detail += "；失败原因：" + err.Error()
 		}
 	}
 	s.App.Audit.Write(r.Context(), e)

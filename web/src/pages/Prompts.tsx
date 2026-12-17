@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, fmtTime, type DiffLine, type PromptTemplate, type VersionDiff } from '../api'
+import { api, fmtTime, hasTime, type DiffLine, type PromptTemplate, type VersionDiff } from '../api'
 import { useSession } from '../session'
 import { Icon } from '../ui'
 
@@ -106,7 +106,7 @@ export default function PromptsPage() {
                 {v && (
                   <>
                     <p>
-                      <b>{v.version}</b> · {v.note} {v.createdAt && <small className="muted">（{fmtTime(v.createdAt)}）</small>}
+                      <b>{v.version}</b> · {v.note} <small className="muted">（{hasTime(v.createdAt) ? fmtTime(v.createdAt) : '内置版本'}）</small>
                     </p>
                     <div className="row between">
                       <p className="muted small">变量：{vars(v.system + (v.user ?? '')).join('、') || '无'}</p>

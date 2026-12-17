@@ -418,9 +418,24 @@ func (a *Agent) save(run *Run) {
 	}
 }
 
+// summarize 给确认卡片生成一句人能看懂的标题，例如「创建一张新工单：三楼打印机卡纸无法打印」。
+// 动作取工具说明里第一个标点之前的部分；对象取参数里的标题、名称一类字段。完整参数由前端另外列出。
 func summarize(tool *tools.Tool, args map[string]any) string {
-	b, _ := json.Marshal(args)
-	return fmt.Sprintf("%s（%s）：%s", tool.Spec.Name, tool.Connector, truncate(string(b), 300))
+	action := strings.TrimSpace(tool.Spec.Description)
+	if i := strings.IndexAny(action, "（(，,。；;：:\n"); i > 0 {
+		action = strings.TrimSpace(action[:i])
+	}
+	if action == "" {
+		action = tool.Spec.Name
+	}
+	for _, k := range []string{"title", "name", "subject", "summary", "id", "ticket_id", "order_id", "host"} {
+		if v, ok := args[k]; ok {
+			if s := strings.TrimSpace(fmt.Sprint(v)); s != "" {
+				return action + "：" + truncate(s, 60)
+			}
+		}
+	}
+	return action
 }
 
 func toolNames(specs []llm.ToolSpec) string {

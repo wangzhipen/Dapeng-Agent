@@ -175,12 +175,13 @@ func (s *Server) workflowTestRun(w http.ResponseWriter, r *http.Request, c *call
 	var req struct {
 		Definition workflow.Definition `json:"definition"`
 		Inputs     map[string]string   `json:"inputs"`
+		Async      bool                `json:"async"`
 	}
 	if err := decode(r, &req); err != nil {
 		writeErr(w, 400, err)
 		return
 	}
-	run, err := c.RT.Workflows.TestRun(r.Context(), req.Definition, req.Inputs, "test:"+actorName(c.P.User))
+	run, err := c.RT.Workflows.TestRunWith(r.Context(), req.Definition, req.Inputs, "test:"+actorName(c.P.User), req.Async)
 	c.audit(s, r, "workflow.test", req.Definition.ID, "", err)
 	if err != nil {
 		workflowErr(w, err)

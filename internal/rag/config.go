@@ -34,7 +34,8 @@ type Config struct {
 
 // DefaultConfig 是默认检索配置。
 func DefaultConfig() Config {
-	return Config{Chunk: DefaultChunkOptions, Mode: "hybrid", TopK: 4, Rerank: RerankNone, Candidates: 20}
+	// 最低相关度默认 0.1：相关度很低的片段只会带来不相干的引用
+	return Config{Chunk: DefaultChunkOptions, Mode: "hybrid", TopK: 4, Rerank: RerankNone, Candidates: 20, MinScore: 0.1}
 }
 
 // ErrInvalidConfig 表示检索配置不合法。

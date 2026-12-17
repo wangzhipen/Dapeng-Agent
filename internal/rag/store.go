@@ -22,6 +22,8 @@ type Document struct {
 	Runes     int       `json:"runes"`
 	Hash      string    `json:"hash"`
 	CreatedAt time.Time `json:"createdAt"`
+	// Redacted 是这次导入自动遮盖的疑似密码、密钥处数（见 RedactSecrets），只在导入接口的返回里有，不入库。
+	Redacted int `json:"redacted,omitempty"`
 }
 
 // Chunk 是文档切分后的一块。

@@ -26,13 +26,13 @@ func RegisterBuiltins(r *Registry, kb *rag.KB, loc *time.Location) error {
 				Description: "在公司内部知识库（制度、流程、产品文档、运维手册等）中检索相关资料。回答公司内部问题前先调用它，并在回答中用 [编号] 引用来源。",
 				Parameters: Schema([]string{"query"}, map[string]map[string]any{
 					"query": {"type": "string", "description": "检索内容，用完整的问题或关键词"},
-					"top_k": {"type": "integer", "description": "返回条数，默认 4，最多 8"},
+					"top_k": {"type": "integer", "description": "返回条数，一般不用填（默认按知识库的检索配置），最多 8"},
 				}),
 			},
 			Risk: RiskRead, Connector: "builtin",
 			Run: func(ctx context.Context, args map[string]any) (any, error) {
 				q, _ := args["query"].(string)
-				k := 4
+				k := 0 // 0 表示用知识库检索配置里的条数
 				if v, ok := args["top_k"].(float64); ok && v > 0 {
 					k = min(int(v), 8)
 				}

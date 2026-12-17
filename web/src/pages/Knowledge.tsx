@@ -40,10 +40,10 @@ export default function KnowledgePage() {
   const addText = async () => {
     if (!title.trim() || !text.trim()) return
     try {
-      await api.post('/api/kb/docs', { title, source: title.endsWith('.md') ? title : `${title}.md`, text })
+      const d = await api.post<Doc>('/api/kb/docs', { title, source: title.endsWith('.md') ? title : `${title}.md`, text })
       setTitle('')
       setText('')
-      setMsg('已导入')
+      setMsg(d.redacted ? `已导入，自动遮盖了 ${d.redacted} 处疑似密码/密钥` : '已导入')
       load()
     } catch (e) {
       setMsg(errText(e))
@@ -63,7 +63,7 @@ export default function KnowledgePage() {
       try {
         const d = await api.upload<Doc>('/api/kb/upload', form)
         ok++
-        setUploads((u) => u.map((x, j) => (j === i ? { ...x, state: 'ok', detail: `${d.title} · ${d.chunks} 块` } : x)))
+        setUploads((u) => u.map((x, j) => (j === i ? { ...x, state: 'ok', detail: `${d.title} · ${d.chunks} 块${d.redacted ? ` · 自动遮盖 ${d.redacted} 处疑似密码/密钥` : ''}` } : x)))
       } catch (e) {
         setUploads((u) => u.map((x, j) => (j === i ? { ...x, state: 'error', detail: errText(e) } : x)))
       }
@@ -118,7 +118,7 @@ export default function KnowledgePage() {
       {tab === 'config' && <ConfigPanel cfg={cfg} canEdit={isAdmin} onSaved={() => { loadCfg(); load() }} />}
 
       {tab === 'docs' && (
-        <div className={canEdit ? 'grid2' : ''}>
+        <div className={canEdit ? 'kb-docs-grid' : ''}>
           {canEdit && <section className="card">
             <h3>导入文档</h3>
             <label className="file">
@@ -137,6 +137,7 @@ export default function KnowledgePage() {
               </ul>
             )}
             <p className="muted small">扫描件 PDF 需要先做文字识别；旧版 .doc 请先另存为 .docx。</p>
+            <p className="muted small">文档里的密码、令牌、API Key、私钥等会在入库前自动遮盖，避免通过检索结果泄露。</p>
             <p className="muted small">或直接粘贴文本：</p>
             <input placeholder="标题，例如：会议室预订规则" value={title} onChange={(e) => setTitle(e.target.value)} />
             <textarea rows={6} placeholder="# 标题&#10;## 小节&#10;正文……" value={text} onChange={(e) => setText(e.target.value)} />
@@ -160,7 +161,7 @@ export default function KnowledgePage() {
             {docQ.trim() && shownDocs.length === 0 && <p className="muted">没有标题或来源包含“{docQ.trim()}”的文档。</p>}
             <table>
               <thead>
-                <tr><th>标题</th><th>来源</th><th>块数</th><th>导入时间</th><th></th></tr>
+                <tr><th>标题</th><th>来源</th><th>块数</th><th className="nowrap">导入时间</th><th></th></tr>
               </thead>
               <tbody>
                 {shownDocs.map((d) => (
@@ -168,7 +169,7 @@ export default function KnowledgePage() {
                     <td>{d.title}</td>
                     <td><small>{d.source}</small></td>
                     <td><button className="link" onClick={() => showChunks(d)}>{d.chunks}</button></td>
-                    <td><small>{fmtTime(d.createdAt)}</small></td>
+                    <td className="nowrap"><small>{fmtTime(d.createdAt)}</small></td>
                     <td>{canEdit && <button className="link danger" onClick={() => remove(d)}>删除</button>}</td>
                   </tr>
                 ))}

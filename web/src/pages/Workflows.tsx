@@ -330,7 +330,14 @@ function Editor({
   // 运行中时轮询
   useEffect(() => {
     if (!run || run.status !== 'running') return
-    const t = setTimeout(() => api.get<WorkflowRun>(`/api/workflow-runs/${run.id}`).then(setRun, () => {}), 700)
+    const t = setTimeout(
+      () =>
+        api.get<WorkflowRun>(`/api/workflow-runs/${run.id}`).then((r) => {
+          setRun(r)
+          if (r.status !== 'running') setRefresh((n) => n + 1)
+        }, () => {}),
+      700,
+    )
     return () => clearTimeout(t)
   }, [run])
 
@@ -423,10 +430,11 @@ function Editor({
       if (test) {
         const body = serialize(draft)
         if (!(await check(body))) return
-        setRun(await api.post<WorkflowRun>('/api/workflows/test-run', { definition: body, inputs }))
+        setRun(await api.post<WorkflowRun>('/api/workflows/test-run', { definition: body, inputs, async: true }))
       } else {
-        setRun(await api.post<WorkflowRun>(`/api/workflows/${id}/run`, { inputs }))
+        setRun(await api.post<WorkflowRun>(`/api/workflows/${id}/run`, { inputs, async: true }))
       }
+      setPanel('run')
       setSelection(null)
       setRefresh((n) => n + 1)
     } catch (e) {
@@ -440,7 +448,7 @@ function Editor({
     if (!run) return
     setBusy(true)
     try {
-      setRun(await api.post<WorkflowRun>(`/api/workflow-runs/${run.id}/approve`, { approve: ok, note: ok ? '同意' : '驳回' }))
+      setRun(await api.post<WorkflowRun>(`/api/workflow-runs/${run.id}/approve`, { approve: ok, note: ok ? '同意' : '驳回', async: true }))
       setRefresh((n) => n + 1)
     } catch (e) {
       toast((e as Error).message, 'error')
@@ -506,8 +514,18 @@ function Editor({
               <button className="icon-btn" title="重做（Ctrl+Shift+Z）" aria-label="重做" disabled={!future.length} onClick={redo}><Icon name="refresh" size={14} /></button>
             </>
           )}
-          <button onClick={() => { setTab('design'); setPanel('run') }}>
-            <Icon name="play" size={14} /> 运行
+          <button
+            onClick={() => {
+              setTab('design')
+              setPanel('run')
+              // 不需要填输入时直接运行：有未保存的修改就试运行草稿，否则运行已保存的版本
+              const needInput = (draft.inputs ?? []).some((i) => i.required && !(inputs[i.name] ?? '').trim())
+              if (!needInput && canEdit && !busy && run?.status !== 'running') startRun(dirty || viewing !== null)
+            }}
+            disabled={busy || run?.status === 'running'}
+            title={(draft.inputs ?? []).some((i) => i.required) ? '填写输入后运行' : dirty ? '按编辑器里的内容试运行' : '运行已保存的版本'}
+          >
+            {run?.status === 'running' ? <Spinner /> : <Icon name="play" size={14} />} {run?.status === 'running' ? '运行中' : '运行'}
           </button>
           {canEdit && viewing === null && (
             <button className="primary" onClick={save} disabled={!dirty || saving}>
@@ -613,7 +631,7 @@ function Editor({
             </div>
             {panel === 'run' ? (
               <div className="wf-inspector-body">
-                <RunForm def={draft} inputs={inputs} setInputs={setInputs} busy={busy} canRun={canEdit} dirty={dirty || viewing !== null} onRun={() => startRun(false)} onTest={() => startRun(true)} />
+                <RunForm def={draft} inputs={inputs} setInputs={setInputs} busy={busy || run?.status === 'running'} canRun={canEdit} dirty={dirty || viewing !== null} onRun={() => startRun(false)} onTest={() => startRun(true)} />
                 {run && (
                   <RunView
                     run={run}

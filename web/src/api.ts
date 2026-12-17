@@ -362,6 +362,7 @@ export interface ToolInfo {
   description: string
   risk: 'read' | 'write' | 'danger'
   connector: string
+  parameters?: { properties?: Record<string, { description?: string; enum?: string[] }> }
 }
 export interface Doc {
   id: string
@@ -371,6 +372,7 @@ export interface Doc {
   chunks: number
   runes: number
   createdAt: string
+  redacted?: number // 这次导入自动遮盖的疑似密码、密钥处数
 }
 export interface PromptVersion {
   version: string
@@ -637,7 +639,9 @@ export interface Metrics {
 }
 
 export const pct = (v: number) => `${Math.round((v ?? 0) * 100)}%`
-export const fmtTime = (s?: string) => (s ? new Date(s).toLocaleString('zh-CN', { hour12: false }) : '-')
+// hasTime 判断后端给的时间是否有效：Go 的零值时间（0001-01-01）表示没有时间，例如内置的提示词版本
+export const hasTime = (s?: string) => !!s && !s.startsWith('0001-01-01') && !Number.isNaN(Date.parse(s))
+export const fmtTime = (s?: string) => (hasTime(s) ? new Date(s!).toLocaleString('zh-CN', { hour12: false }) : '-')
 
 // LangChain / LlamaIndex Python 服务（经 Go 后端 /api/frameworks/* 转发）
 export interface FrameworksStatus {

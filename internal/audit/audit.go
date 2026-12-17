@@ -52,7 +52,12 @@ func (l *Log) Write(ctx context.Context, e Entry) {
 	_, _ = rand.Read(b)
 	e.ID = e.Time.Format("20060102150405") + "_" + hex.EncodeToString(b)
 	e.Detail = cut(e.Detail, 500)
-	slog.Info("audit", "action", e.Action, "actor", e.Actor, "workspace", e.Workspace, "target", e.Target, "result", e.Result)
+	if e.Result != "" && e.Result != "ok" {
+		// 失败的操作把说明（含失败原因）也打进日志，方便排查
+		slog.Warn("audit", "action", e.Action, "actor", e.Actor, "workspace", e.Workspace, "target", e.Target, "result", e.Result, "detail", e.Detail)
+	} else {
+		slog.Info("audit", "action", e.Action, "actor", e.Actor, "workspace", e.Workspace, "target", e.Target, "result", e.Result)
+	}
 	if l == nil || l.st == nil {
 		return
 	}

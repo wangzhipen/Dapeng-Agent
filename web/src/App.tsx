@@ -234,9 +234,9 @@ function Shell({ me, reload }: { me: Me; reload: () => void }) {
           </nav>
           {info && (
             <div className="sidebar-info">
-              <div>
+              <div className="sidebar-model" title={info.model}>
                 <span className="dot" />
-                模型：<b>{info.model}</b>
+                模型：<b>{info.model.replace(/^openai:/, '')}</b>
               </div>
               {info.mock && <div className="badge warn">演示模式（未配置模型）{me.user.superAdmin ? '：到 平台管理 → 模型 里配置' : '，请联系平台管理员配置'}</div>}
               <div>
@@ -245,6 +245,9 @@ function Shell({ me, reload }: { me: Me; reload: () => void }) {
               <div>
                 存储：{info.storage === 'postgres' ? 'PostgreSQL' : '本地文件'} · {String(info.kb.embedder)}
               </div>
+              {info.kb.embedder === 'local-hash' && !info.mock && (
+                <div className="badge warn" title="local-hash 是演示用的哈希向量，检索效果差。到 平台管理 → 模型 配置向量模型，重启后重新导入文档。">向量模型未配置，检索效果受限</div>
+              )}
             </div>
           )}
           <div className="user-box">
