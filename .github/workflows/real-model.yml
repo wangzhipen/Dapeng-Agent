@@ -1,0 +1,106 @@
+name: 真实模型验证
+
+# 用仓库 Actions secrets 里的模型密钥跑一遍评测集，验证接入真实大模型后的效果。
+# 没有配置 OPENAI_API_KEY 时整个任务跳过（例如别人 fork 的仓库）。
+# 需要的 secrets：OPENAI_API_KEY；可选 OPENAI_BASE_URL（默认 OpenAI）、OPENAI_MODEL、OPENAI_EMBED_MODEL + OPENAI_EMBED_DIM。
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-model-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # fork 来的 PR 拿不到 secrets，直接跳过
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    env:
+      HAS_KEY: ${{ secrets.OPENAI_API_KEY != '' }}
+    steps:
+      - name: 检查是否配置了模型密钥
+        run: |
+          if [ "$HAS_KEY" != "true" ]; then
+            echo "没有配置 OPENAI_API_KEY，跳过真实模型验证" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/checkout@v4
+        if: env.HAS_KEY == 'true'
+      - uses: actions/setup-go@v5
+        if: env.HAS_KEY == 'true'
+        with:
+          go-version-file: go.mod
+
+      # 兼容填写时带不带 /v1：先试原地址，404 再试加 /v1。不打印密钥和地址。
+      - name: 确认接口地址和密钥可用
+        if: env.HAS_KEY == 'true'
+        env:
+          KEY: ${{ secrets.OPENAI_API_KEY }}
+          BASE: ${{ secrets.OPENAI_BASE_URL }}
+          MODEL: ${{ secrets.OPENAI_MODEL }}
+        run: |
+          BASE="${BASE:-https://api.openai.com/v1}"
+          BASE="${BASE%/}"
+          MODEL="${MODEL:-gpt-4o-mini}"
+          probe() {
+            curl -sS -o /tmp/probe.json -w '%{http_code}' --max-time 60 \
+              -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+              -d "{\"model\":\"$MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"请只回复 OK\"}],\"max_tokens\":16}" \
+              "$1/chat/completions" || echo 000
+          }
+          code=$(probe "$BASE")
+          if [ "$code" = "404" ] || [ "$code" = "405" ]; then
+            BASE="$BASE/v1"
+            code=$(probe "$BASE")
+          fi
+          echo "接口返回 HTTP $code"
+          if [ "$code" != "200" ]; then
+            echo "### 模型接口不可用（HTTP $code）" >> "$GITHUB_STEP_SUMMARY"
+            # 只输出错误信息字段，避免把整个响应打出来
+            python3 -c "import json;d=json.load(open('/tmp/probe.json'));e=d.get('error',d);print(str(e.get('message',e) if isinstance(e,dict) else e)[:300])" 2>/dev/null || head -c 300 /tmp/probe.json
+            exit 1
+          fi
+          python3 -c "import json;d=json.load(open('/tmp/probe.json'));print('模型回复：',d['choices'][0]['message'].get('content','')[:80])"
+          echo "LLM_BASE_URL=$BASE" >> "$GITHUB_ENV"
+          echo "LLM_MODEL=$MODEL" >> "$GITHUB_ENV"
+
+      - name: 评测（v1 与 v2 提示词对比）
+        if: env.HAS_KEY == 'true'
+        env:
+          LLM_MODE: openai
+          LLM_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          EMBED_MODEL: ${{ secrets.OPENAI_EMBED_MODEL || 'local-hash' }}
+          EMBED_DIM: ${{ secrets.OPENAI_EMBED_DIM || '512' }}
+          DATA_DIR: ${{ runner.temp }}/data
+          MOCK_DELAY_MS: "0"
+        run: |
+          go run ./cmd/dapeng-agent eval -versions v1,v2 -out real-eval.md -json real-eval.json | tee real-eval.log
+          {
+            echo "## 真实模型评测"
+            echo
+            cat real-eval.md
+            echo
+            echo "<details><summary>逐条结果</summary>"
+            echo
+            echo '```'
+            grep -E '^\[|错误：' real-eval.log
+            echo '```'
+            echo "</details>"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always() && env.HAS_KEY == 'true'
+        with:
+          name: real-model-eval
+          path: |
+            real-eval.md
+            real-eval.json
+            real-eval.log
+          if-no-files-found: ignore
