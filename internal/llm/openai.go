@@ -208,7 +208,10 @@ func decodeChat(r io.Reader) (Response, error) {
 func decodeStream(r io.Reader, onDelta func(string)) (Response, error) {
 	scanner := bufio.NewScanner(io.LimitReader(r, 16<<20))
 	scanner.Buffer(make([]byte, 64*1024), 2<<20)
-	type part struct{ id, name strings.Builder; args strings.Builder }
+	type part struct {
+		id, name strings.Builder
+		args     strings.Builder
+	}
 	parts := map[int]*part{}
 	var out Response
 	var content strings.Builder

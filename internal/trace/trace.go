@@ -174,16 +174,16 @@ type ToolStat struct {
 
 // Metrics 是汇总指标。
 type Metrics struct {
-	Runs         int        `json:"runs"`
-	SuccessRate  float64    `json:"successRate"`
-	AvgLatencyMS float64    `json:"avgLatencyMs"`
-	P95LatencyMS int64      `json:"p95LatencyMs"`
-	AvgTokens    float64    `json:"avgTokens"`
-	TotalTokens  int        `json:"totalTokens"`
-	WithCitation float64    `json:"withCitationRate"`
-	Feedback     int        `json:"feedbackCount"`
-	Positive     float64    `json:"positiveRate"`
-	Tools        []ToolStat `json:"tools"`
+	Runs         int            `json:"runs"`
+	SuccessRate  float64        `json:"successRate"`
+	AvgLatencyMS float64        `json:"avgLatencyMs"`
+	P95LatencyMS int64          `json:"p95LatencyMs"`
+	AvgTokens    float64        `json:"avgTokens"`
+	TotalTokens  int            `json:"totalTokens"`
+	WithCitation float64        `json:"withCitationRate"`
+	Feedback     int            `json:"feedbackCount"`
+	Positive     float64        `json:"positiveRate"`
+	Tools        []ToolStat     `json:"tools"`
 	ByAgent      map[string]int `json:"byAgent"`
 }
 

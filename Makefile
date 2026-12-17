@@ -10,7 +10,7 @@ run:
 	go run ./cmd/dapeng-agent serve
 
 test:
-	go vet ./... && go test -race ./...
+	test -z "$$(gofmt -l .)" && go vet ./... && go test -race ./...
 
 eval:
 	go run ./cmd/dapeng-agent eval -versions v1,v2,v3

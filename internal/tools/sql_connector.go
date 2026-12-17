@@ -95,9 +95,9 @@ func RegisterSQL(r *Registry, dsn string, maxRows int) error {
 		Spec: llm.ToolSpec{Name: "sql_tables", Description: "列出业务数据库中的表和字段，写 SQL 之前先看表结构。", Parameters: Schema(nil, map[string]map[string]any{})},
 		Risk: RiskRead, Connector: "sql",
 		Run: func(ctx context.Context, _ map[string]any) (any, error) {
-			rows, _, err := query(ctx, `SELECT table_name, string_agg(column_name || ' ' || data_type, ', ' ORDER BY ordinal_position) AS columns
+			rows, truncated, err := query(ctx, `SELECT table_name, string_agg(column_name || ' ' || data_type, ', ' ORDER BY ordinal_position) AS columns
 				FROM information_schema.columns WHERE table_schema = 'public' GROUP BY table_name ORDER BY table_name`)
-			return map[string]any{"tables": rows}, err
+			return map[string]any{"tables": rows, "truncated": truncated}, err
 		},
 	}); err != nil {
 		return err

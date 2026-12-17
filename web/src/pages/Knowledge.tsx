@@ -11,7 +11,7 @@ export default function KnowledgePage() {
   const [text, setText] = useState('')
   const [msg, setMsg] = useState('')
 
-  const load = () => api.get<Doc[]>('/api/kb/docs').then(setDocs)
+  const load = () => api.get<{ documents: Doc[] }>('/api/kb/docs').then((r) => setDocs(r.documents ?? []))
   useEffect(() => {
     load()
   }, [])

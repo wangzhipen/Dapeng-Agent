@@ -71,16 +71,16 @@ type CaseResult struct {
 
 // Summary 是一次评测的汇总。
 type Summary struct {
-	PromptVersion string       `json:"promptVersion"`
-	Model         string       `json:"model"`
-	Cases         int          `json:"cases"`
-	PassRate      float64      `json:"passRate"`
-	AvgScore      float64      `json:"avgScore"`
+	PromptVersion string             `json:"promptVersion"`
+	Model         string             `json:"model"`
+	Cases         int                `json:"cases"`
+	PassRate      float64            `json:"passRate"`
+	AvgScore      float64            `json:"avgScore"`
 	Metrics       map[string]float64 `json:"metrics"` // 各检查项的平均分
-	AvgLatencyMS  float64      `json:"avgLatencyMs"`
-	AvgTokens     float64      `json:"avgTokens"`
-	Results       []CaseResult `json:"results"`
-	StartedAt     time.Time    `json:"startedAt"`
+	AvgLatencyMS  float64            `json:"avgLatencyMs"`
+	AvgTokens     float64            `json:"avgTokens"`
+	Results       []CaseResult       `json:"results"`
+	StartedAt     time.Time          `json:"startedAt"`
 }
 
 var (

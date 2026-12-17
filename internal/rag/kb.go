@@ -206,9 +206,9 @@ func (kb *KB) Search(ctx context.Context, query string, opt SearchOptions) ([]Hi
 	recall := max(opt.TopK*5, 20)
 
 	type cand struct {
-		chunk         Chunk
-		vec, kw, rrf  float64
-		vecOK, kwOK   bool
+		chunk        Chunk
+		vec, kw, rrf float64
+		vecOK, kwOK  bool
 	}
 	cands := map[string]*cand{}
 	get := func(c Chunk) *cand {

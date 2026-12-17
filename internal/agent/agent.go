@@ -77,17 +77,17 @@ type PendingCall struct {
 
 // Run 是一次运行的状态。
 type Run struct {
-	ID            string          `json:"id"`
-	Agent         string          `json:"agent"`
-	PromptVersion string          `json:"promptVersion"`
-	Status        string          `json:"status"`
-	Answer        string          `json:"answer"`
-	Citations     []rag.Hit       `json:"citations"`
-	Pending       *PendingCall    `json:"pending,omitempty"`
-	DryRunCalls   []llm.ToolCall  `json:"dryRunCalls,omitempty"`
-	ToolsUsed     []string        `json:"toolsUsed"`
-	Messages      []llm.Message   `json:"-"`
-	Trace         trace.Record    `json:"-"`
+	ID            string         `json:"id"`
+	Agent         string         `json:"agent"`
+	PromptVersion string         `json:"promptVersion"`
+	Status        string         `json:"status"`
+	Answer        string         `json:"answer"`
+	Citations     []rag.Hit      `json:"citations"`
+	Pending       *PendingCall   `json:"pending,omitempty"`
+	DryRunCalls   []llm.ToolCall `json:"dryRunCalls,omitempty"`
+	ToolsUsed     []string       `json:"toolsUsed"`
+	Messages      []llm.Message  `json:"-"`
+	Trace         trace.Record   `json:"-"`
 	profile       Profile
 	step          int
 	started       time.Time
