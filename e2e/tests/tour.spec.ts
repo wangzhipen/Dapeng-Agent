@@ -117,7 +117,10 @@ test('完整功能巡检', async ({ page }, info) => {
   await test.step('工作流：运行并审批', async () => {
     await open(page, 'workflows', '工作流编排')
     await page.locator('.list-item').first().click()
+    await expect(page.locator('.wf-canvas .wf-node').nth(1)).toBeVisible()
+    await shot(page, info, '29-workflow-canvas')
     await page.getByRole('button', { name: '运行', exact: true }).click()
+    await page.getByRole('button', { name: '开始运行' }).click()
     const output = page.getByRole('heading', { name: '最终输出' })
     const approve = page.getByRole('button', { name: '同意并继续' })
     for (let i = 0; i < 3; i++) {
@@ -129,6 +132,36 @@ test('完整功能巡检', async ({ page }, info) => {
     }
     await expect(output).toBeVisible()
     await shot(page, info, '31-workflow-done')
+  })
+
+  await test.step('工作流：可视化新建、试运行、保存、触发设置', async () => {
+    await open(page, 'workflows', '工作流编排')
+    const id = `e2e-flow-${Date.now() % 100000}`
+    await page.getByRole('button', { name: '新建流程' }).click()
+    await page.getByLabel('流程名称').fill('浏览器验收流程')
+    await page.getByLabel('流程 ID').fill(id)
+    await page.getByRole('button', { name: '创建' }).click()
+    await expect(page.locator('.wf-title')).toContainText(id)
+    await page.locator('.wf-palette').getByRole('button', { name: '代码' }).click()
+    await page.getByLabel('代码').fill('return [1, 2, 3].map((x) => x * 2)')
+    await page.locator('.wf-palette').getByRole('button', { name: '结束' }).click()
+    await page.locator('.wf-inspector').getByLabel('流程结果').fill('{{steps.code1}}')
+    await expect(page.locator('.wf-canvas .wf-node')).toHaveCount(3)
+    await page.getByRole('button', { name: '运行', exact: true }).click()
+    await page.getByRole('button', { name: '试运行草稿' }).click()
+    await expect(page.getByRole('heading', { name: '最终输出' })).toBeVisible()
+    await expect(page.locator('.wf-runview')).toContainText(/2,\s*4,\s*6/)
+    await shot(page, info, '32-workflow-editor')
+    page.once('dialog', (d) => d.accept('浏览器验收：代码 + 结束'))
+    await page.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(page.locator('.wf-title')).toContainText('v2')
+    await tab(page, '版本')
+    await expect(page.getByText('浏览器验收：代码 + 结束')).toBeVisible()
+    await shot(page, info, '33-workflow-versions')
+    await tab(page, '触发方式')
+    await page.getByRole('button', { name: '开启 Webhook' }).click()
+    await expect(page.locator('.wf-token')).toContainText('whk_')
+    await shot(page, info, '34-workflow-triggers', [page.locator('.wf-token'), page.locator('.wf-curl')])
   })
 
   await test.step('评测调优：提示词版本对比、检索方式、切分策略、实验记录', async () => {

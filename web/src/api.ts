@@ -386,13 +386,77 @@ export interface PromptTemplate {
   active: string
   versions: PromptVersion[]
 }
+export interface WorkflowInput {
+  name: string
+  description: string
+  required: boolean
+  default?: string
+}
+export interface WorkflowStep {
+  id: string
+  name?: string
+  type: string
+  tool?: string
+  args?: Record<string, unknown>
+  autoApprove?: boolean
+  query?: string
+  topK?: number
+  prompt?: string
+  vars?: Record<string, unknown>
+  json?: boolean
+  agent?: string
+  question?: string
+  if?: string
+  then?: string
+  else?: string
+  message?: string
+  next?: string
+  method?: string
+  url?: string
+  headers?: Record<string, string>
+  body?: unknown
+  timeout?: number
+  code?: string
+  items?: string
+  maxItems?: number
+  do?: WorkflowStep
+  output?: string
+  position?: { x: number; y: number }
+  continueOnError?: boolean
+}
 export interface WorkflowDef {
   id: string
   name: string
   description: string
-  inputs: { name: string; description: string; required: boolean; default?: string }[]
-  steps: { id: string; name: string; type: string; tool?: string }[]
+  inputs: WorkflowInput[]
+  steps: WorkflowStep[]
+  output?: string
   schedule?: string
+  scheduleInputs?: Record<string, string>
+  category?: string
+  version?: number
+  updatedAt?: string
+  updatedBy?: string
+  note?: string
+  builtin?: boolean
+  customized?: boolean
+  webhook?: boolean
+}
+export interface WorkflowVersion {
+  version: number
+  note?: string
+  updatedBy?: string
+  updatedAt?: string
+  steps: number
+}
+export interface DebugResult extends StepResult {
+  next?: string
+  note?: string
+}
+export interface AgentProfile {
+  id: string
+  name: string
+  description: string
 }
 export interface StepResult {
   id: string
@@ -414,14 +478,23 @@ export interface WorkflowRun {
   error?: string
   trigger: string
   approval?: string
+  current?: string
   createdAt: string
+  finishedAt?: string
+  version?: number
+  test?: boolean
+  definition?: WorkflowDef
 }
 export interface Job {
+  workspace?: string
   workflow: string
+  name?: string
   schedule: string
   nextRun: string
   lastRun?: string
+  lastAt?: string
   lastError?: string
+  error?: string
 }
 export interface EvalCase {
   id: string
