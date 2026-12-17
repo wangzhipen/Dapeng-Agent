@@ -790,3 +790,17 @@ func truncate(s string, n int) string {
 	}
 	return string(r[:n]) + "…"
 }
+
+// Prune 从内存里去掉 before 之前创建的运行记录（持久化层由数据保留任务统一清理），返回去掉的条数。
+func (e *Engine) Prune(before time.Time) int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	n := 0
+	for id, r := range e.runs {
+		if r.CreatedAt.Before(before) {
+			delete(e.runs, id)
+			n++
+		}
+	}
+	return n
+}

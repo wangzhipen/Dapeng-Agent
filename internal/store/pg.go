@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
@@ -25,21 +26,9 @@ func OpenPG(ctx context.Context, dsn string) (*PGStore, error) {
 		db.Close()
 		return nil, err
 	}
-	for _, q := range []string{
-		`CREATE TABLE IF NOT EXISTS app_records (
-			kind text NOT NULL,
-			workspace_id text NOT NULL,
-			id text NOT NULL,
-			data jsonb NOT NULL,
-			created_at timestamptz NOT NULL DEFAULT now(),
-			updated_at timestamptz NOT NULL DEFAULT now(),
-			PRIMARY KEY (kind, workspace_id, id))`,
-		`CREATE INDEX IF NOT EXISTS app_records_recent ON app_records (kind, workspace_id, created_at DESC)`,
-	} {
-		if _, err := db.ExecContext(ctx, q); err != nil {
-			db.Close()
-			return nil, err
-		}
+	if _, err := Migrate(ctx, db, "app", appMigrations); err != nil {
+		db.Close()
+		return nil, err
 	}
 	return &PGStore{db: db}, nil
 }
@@ -105,6 +94,15 @@ func (s *PGStore) Delete(ctx context.Context, kind, ws, id string) error {
 func (s *PGStore) DeleteWorkspace(ctx context.Context, ws string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM app_records WHERE workspace_id=$1`, ws)
 	return err
+}
+
+// DeleteBefore 删除所有工作空间里某类创建时间早于 before 的记录，返回删除条数（数据保留策略用）。
+func (s *PGStore) DeleteBefore(ctx context.Context, kind string, before time.Time) (int64, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM app_records WHERE kind=$1 AND created_at < $2`, kind, before)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // Trim 只保留某类记录最新的 keep 条，用于清理运行记录和审计日志。

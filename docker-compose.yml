@@ -25,6 +25,8 @@ services:
       # LangChain / LlamaIndex 服务，只在容器网络内可访问
       PY_AGENT_URL: http://agent-py:8090
       PY_SERVICE_TOKEN: ${PY_SERVICE_TOKEN:-}
+      # 每天自动备份到数据卷里，保留 7 份；生产环境建议把这个目录挂到宿主机并同步到异地
+      BACKUP_DIR: ${BACKUP_DIR:-/app/data/backups}
     ports:
       - "127.0.0.1:8080:8080"
     volumes:

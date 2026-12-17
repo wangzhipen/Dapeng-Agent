@@ -9,6 +9,11 @@
 //	dapeng-agent retrieval [-set default] [-k 3]  对比三种检索策略
 //	dapeng-agent workflow <id> key=value ...    运行一个工作流
 //	dapeng-agent gen-key                        生成 SECRET_KEY（加密界面里保存的 API Key 和令牌）
+//	dapeng-agent migrate [-status]              执行（或查看）数据库迁移
+//	dapeng-agent backup [-out 文件|-dir 目录]    备份数据库里的全部业务数据
+//	dapeng-agent restore -in 文件 -yes           用备份覆盖数据库（先停服务）
+//	dapeng-agent prune                          按 RETENTION_DAYS / AUDIT_RETENTION_DAYS 清理过期数据
+//	dapeng-agent version                        显示版本
 package main
 
 import (
@@ -62,8 +67,18 @@ func main() {
 		err = runUser(ctx, args)
 	case "gen-key":
 		fmt.Println(secret.NewKey())
+	case "migrate":
+		err = runMigrate(ctx, args)
+	case "backup":
+		err = runBackup(ctx, args)
+	case "restore":
+		err = runRestore(ctx, args)
+	case "prune":
+		err = runPrune(ctx)
+	case "version", "-v", "--version":
+		fmt.Println(app.Version)
 	case "help", "-h", "--help":
-		fmt.Println("用法: dapeng-agent [serve|ingest [-workspace id] <目录>|eval|retrieval|workflow [-workspace id] <id> k=v...|user create|reset-password|list|gen-key]")
+		fmt.Println("用法: dapeng-agent [serve|ingest [-workspace id] <目录>|eval|retrieval|workflow [-workspace id] <id> k=v...|user create|reset-password|list|gen-key|migrate|backup|restore|prune|version]")
 	default:
 		err = fmt.Errorf("未知命令 %q", cmd)
 	}
@@ -89,6 +104,7 @@ func serve(ctx context.Context) error {
 		slog.Warn("PUBLIC_URL 是 https，建议设置 COOKIE_SECURE=true，让登录 Cookie 只走 HTTPS")
 	}
 	a.Scheduler.Start(ctx)
+	a.StartMaintenance(ctx)
 	srv := &http.Server{Addr: cfg.Addr, Handler: (&server.Server{App: a, Static: web.Dist()}).Handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
@@ -96,7 +112,7 @@ func serve(ctx context.Context) error {
 		defer cancel()
 		_ = srv.Shutdown(shut)
 	}()
-	slog.Info("Dapeng-Agent 已启动", "addr", "http://"+cfg.Addr, "model", a.Model.Name(), "kb", a.KB.Info(), "connectors", a.Connectors())
+	slog.Info("Dapeng-Agent 已启动", "version", app.Version, "addr", "http://"+cfg.Addr, "model", a.Model.Name(), "kb", a.KB.Info(), "connectors", a.Connectors())
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

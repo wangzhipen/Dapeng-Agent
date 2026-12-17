@@ -637,3 +637,32 @@ export interface FwDocuments {
   index: FwIndexMeta
   documents: { source: string; title: string; nodes: number }[]
 }
+
+// 运维状态（平台管理 → 运维）
+export interface OpsStatus {
+  version: string
+  storage: 'postgres' | 'file'
+  migrations: { component: string; version: number; name: string; appliedAt: string }[] | null
+  config: {
+    backupDir: string
+    backupInterval: number // 纳秒
+    backupKeep: number
+    retentionDays: number
+    auditRetentionDays: number
+    rateLimitChat: number
+    rateLimitApi: number
+    rateLimitLogin: number
+  }
+  backups: { name: string; bytes: number; createdAt: string }[] | null
+  lastBackup?: { at: string; ok: boolean; error?: string; stats: { file?: string; bytes?: number; counts: Record<string, number>; took: number } }
+  backingUp: boolean
+  lastPrune?: { at: string; deleted: Record<string, number>; error?: string }
+  metricsEnabled: boolean
+}
+
+export function fmtBytes(n: number): string {
+  if (n < 1024) return `${n} B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`
+  return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`
+}

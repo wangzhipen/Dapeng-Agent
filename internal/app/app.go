@@ -68,6 +68,12 @@ type Config struct {
 	PyAgentURL string
 	// PyServiceToken 和 agent-py 的 PY_SERVICE_TOKEN 相同，转发请求时放在 X-Service-Token 头里。
 	PyServiceToken string
+
+	// TrustProxy 为 true 时（服务放在自己的反向代理后面）从 X-Forwarded-For / X-Real-IP 取调用方 IP，用于审计和登录限流。
+	TrustProxy bool
+
+	// Ops 是运维相关配置：定时备份、数据保留、限流和监控。
+	Ops OpsConfig
 }
 
 func env(key, def string) string {
@@ -112,6 +118,8 @@ func FromEnv() Config {
 	if ms, err := strconv.Atoi(env("MOCK_DELAY_MS", "15")); err == nil {
 		c.MockDelay = time.Duration(ms) * time.Millisecond
 	}
+	c.Ops = opsFromEnv()
+	c.TrustProxy = env("TRUST_PROXY", "false") == "true"
 	c.PublicURL = env("PUBLIC_URL", "")
 	if c.PublicURL == "" {
 		host, port, err := net.SplitHostPort(c.Addr)
@@ -189,6 +197,8 @@ type App struct {
 	profiles   []agent.Profile
 	defs       map[string]workflow.Definition
 	pg         *rag.PGStore
+
+	ops opsState
 
 	mu       sync.Mutex
 	runtimes map[string]*Runtime

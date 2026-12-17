@@ -77,7 +77,8 @@ def create_app(settings: Settings | None = None, transport: Any = None) -> FastA
         creds = Credentials(authorization=request.headers.get("Authorization", ""),
                             cookie=request.headers.get("Cookie", ""),
                             workspace=request.headers.get("X-Workspace", ""),
-                            client=request.headers.get(CLIENT_HEADER, ""))
+                            client=request.headers.get(CLIENT_HEADER, ""),
+                            service_token=s.service_token)
         if not creds.authorization and not creds.cookie:
             raise HTTPException(401, "需要 Go 后端的凭据：Authorization: Bearer <API Key> 或控制台登录 Cookie")
         return Backend(s.backend_url, creds, timeout=s.timeout, transport=transport)
