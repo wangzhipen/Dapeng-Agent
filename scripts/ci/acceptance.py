@@ -566,7 +566,7 @@ def _():
     today = time.strftime("%Y-%m-%d", time.gmtime())
     logins = entries(admin, f"/api/admin/audit?limit=50&action=auth.&since={today}")
     assert logins and all(x.get("action", "").startswith("auth.") for x in logins), "按动作和时间筛选不对"
-    none = entries(admin, "/api/admin/audit?limit=50&q=__没有这个关键词__")
+    none = entries(admin, "/api/admin/audit?limit=50&q=" + urllib.request.quote("__没有这个关键词__"))
     assert none == [], f"关键词筛选不对：{len(none)} 条"
     # 导出 CSV
     code, text, headers = admin.raw("GET", "/api/admin/audit?limit=100&format=csv")
