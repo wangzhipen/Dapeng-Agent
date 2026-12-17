@@ -7,6 +7,7 @@ import (
 	"os"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wangzhipen/Dapeng-Agent/internal/store"
@@ -90,8 +91,17 @@ func (s *Store) appendLocked(r Record) {
 // Save 保存（或更新）一条记录。
 func (s *Store) Save(r Record) error {
 	s.mu.Lock()
+	prev := ""
+	if i, ok := s.index[r.ID]; ok {
+		prev = s.records[i].Status
+	}
 	s.appendLocked(r)
 	s.mu.Unlock()
+	if finished(r.Status) && !finished(prev) {
+		if f := observer.Load(); f != nil {
+			(*f)(r)
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	return s.col.Put(ctx, r.ID, r)
@@ -224,4 +234,46 @@ func (s *Store) Summary(since time.Time) Metrics {
 	}
 	sort.Slice(m.Tools, func(i, j int) bool { return m.Tools[i].Calls > m.Tools[j].Calls })
 	return m
+}
+
+// Prune 从内存里去掉 before 之前开始的记录（持久化层由数据保留任务统一清理），返回去掉的条数。
+func (s *Store) Prune(before time.Time) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	kept := s.records[:0]
+	for _, r := range s.records {
+		if !r.StartedAt.Before(before) {
+			kept = append(kept, r)
+		}
+	}
+	n := len(s.records) - len(kept)
+	if n == 0 {
+		return 0
+	}
+	clear(s.records[len(kept):])
+	s.records = kept
+	s.index = make(map[string]int, len(s.records))
+	for i, rec := range s.records {
+		s.index[rec.ID] = i
+	}
+	return n
+}
+
+var observer atomic.Pointer[func(Record)]
+
+// SetObserver 设置运行结束时的回调（监控指标用）。每条记录只在第一次进入结束状态时回调一次。
+func SetObserver(f func(Record)) {
+	if f == nil {
+		observer.Store(nil)
+		return
+	}
+	observer.Store(&f)
+}
+
+func finished(status string) bool {
+	switch status {
+	case "", "running", "waiting", "waiting_confirm", "waiting_approval":
+		return false
+	}
+	return true
 }

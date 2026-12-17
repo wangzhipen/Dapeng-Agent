@@ -223,3 +223,7 @@ tr.dropped td { color: var(--muted); }
 .diff .sign { display: inline-block; width: 14px; color: var(--muted); }
 .modal.wide { width: min(880px, 94vw); max-height: 86vh; overflow: auto; }
 .modal-mask { z-index: 50; }
+
+/* 运维页的键值列表 */
+.kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 6px 24px; }
+.kv .muted { display: inline-block; min-width: 7em; }

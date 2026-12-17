@@ -23,6 +23,9 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip := clientIP(r)
+	if !s.allowLogin(w, ip) {
+		return
+	}
 	token, u, err := s.App.Auth.Login(r.Context(), req.Email, req.Password, ip, r.UserAgent())
 	e := audit.Entry{ActorID: u.ID, Actor: strings.ToLower(strings.TrimSpace(req.Email)), Action: "auth.login", IP: ip}
 	if err != nil {

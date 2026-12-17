@@ -29,6 +29,8 @@ class Credentials:
     cookie: str = field(default="", repr=False)
     workspace: str = ""
     client: str = ""
+    # 和 Go 后端的 PY_SERVICE_TOKEN 相同；带上它，Go 后端就知道这是框架服务代用户发起的检索，不重复计入限流
+    service_token: str = field(default="", repr=False)
 
     def headers(self) -> dict[str, str]:
         h: dict[str, str] = {}
@@ -39,6 +41,8 @@ class Credentials:
             h[CLIENT_HEADER] = self.client or "agent-py"
         if self.workspace:
             h["X-Workspace"] = self.workspace
+        if self.service_token:
+            h["X-Service-Token"] = self.service_token
         return h
 
 

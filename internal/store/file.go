@@ -175,3 +175,42 @@ func (s *FileStore) DeleteWorkspace(_ context.Context, ws string) error {
 	}
 	return os.RemoveAll(dir)
 }
+
+// DeleteBefore 删除所有工作空间里某类创建时间早于 before 的记录，返回删除条数（数据保留策略用）。
+func (s *FileStore) DeleteBefore(_ context.Context, kind string, before time.Time) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	dirs, err := os.ReadDir(s.dir)
+	if err != nil {
+		return 0, err
+	}
+	var n int64
+	name := reSafe.ReplaceAllString(kind, "_") + ".json"
+	for _, d := range dirs {
+		if !d.IsDir() {
+			continue
+		}
+		path := filepath.Join(s.dir, d.Name(), name)
+		if _, err := os.Stat(path); err != nil {
+			continue
+		}
+		m, err := s.loadLocked(path)
+		if err != nil {
+			return n, err
+		}
+		removed := 0
+		for id, doc := range m {
+			if doc.CreatedAt.Before(before) {
+				delete(m, id)
+				removed++
+			}
+		}
+		if removed > 0 {
+			if err := s.saveLocked(path, kind, m); err != nil {
+				return n, err
+			}
+			n += int64(removed)
+		}
+	}
+	return n, nil
+}

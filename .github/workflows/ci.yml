@@ -119,13 +119,69 @@ jobs:
         if: failure()
         run: cat "$RUNNER_TEMP/go.log" "$RUNNER_TEMP/py.log" || true
 
+  ops:
+    # 升级、迁移、限流、监控、备份和恢复的端到端检查
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: dapeng
+          POSTGRES_PASSWORD: dapeng
+          POSTGRES_DB: dapeng
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U dapeng" --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: 构建当前版本和上一个版本
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          mkdir -p web/dist && touch web/dist/.gitkeep
+          go build -ldflags "-X github.com/wangzhipen/Dapeng-Agent/internal/app.Version=ci-${GITHUB_SHA::7}" -o "$RUNNER_TEMP/new" ./cmd/dapeng-agent
+          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then BASE=$(git rev-parse HEAD~1); fi
+          git worktree add -q "$RUNNER_TEMP/old-src" "$BASE"
+          (cd "$RUNNER_TEMP/old-src" && mkdir -p web/dist && touch web/dist/.gitkeep && go build -o "$RUNNER_TEMP/old" ./cmd/dapeng-agent)
+          echo "上一个版本：$BASE" >> "$GITHUB_STEP_SUMMARY"
+      - name: 运维冒烟测试（旧版本建库 → 升级 → 限流/监控 → 备份 → 恢复）
+        env:
+          PG: postgres://dapeng:dapeng@localhost:5432
+        run: OLD_BIN="$RUNNER_TEMP/old" NEW_BIN="$RUNNER_TEMP/new" scripts/ci/ops-smoke.sh
+
   docker:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: 构建镜像
-        run: docker build -t dapeng-agent:ci .
-      - name: 构建 LangChain / LlamaIndex 服务镜像
-        run: docker build -f agent-py/Dockerfile -t dapeng-agent-py:ci .
       - name: 检查 docker compose 配置
         run: docker compose config -q
+      - name: 构建镜像（后端 + LangChain / LlamaIndex 服务）
+        run: docker compose build
+      - name: docker compose 从零启动
+        env:
+          ADMIN_PASSWORD: ci-admin-pass1
+          AUTH_TOKEN: ci-only-token
+          PY_SERVICE_TOKEN: ci-only-service-token
+        run: |
+          printf 'ADMIN_PASSWORD=%s\nAUTH_TOKEN=%s\nPY_SERVICE_TOKEN=%s\nSECRET_KEY=%s\n' "$ADMIN_PASSWORD" "$AUTH_TOKEN" "$PY_SERVICE_TOKEN" "$(openssl rand -base64 32)" > .env
+          docker compose up -d
+          for i in $(seq 90); do curl -sf http://127.0.0.1:8080/readyz >/dev/null && break; sleep 2; done
+          curl -sf http://127.0.0.1:8080/readyz
+          H=(-H "Authorization: Bearer $AUTH_TOKEN" -H "Content-Type: application/json")
+          for i in $(seq 60); do curl -sf "${H[@]}" http://127.0.0.1:8080/api/frameworks/status | grep -q '"online":true' && break; sleep 2; done
+          curl -sf "${H[@]}" http://127.0.0.1:8080/api/frameworks/status | grep -q '"online":true'
+          curl -sf "${H[@]}" -d '{"question":"出差住酒店一晚最多能报多少？"}' http://127.0.0.1:8080/api/frameworks/agent | grep -q '500'
+          docker compose exec -T app dapeng-agent backup -dir /app/data/backups
+          docker compose exec -T app dapeng-agent migrate -status
+          docker compose exec -T app dapeng-agent version
+      - name: 出错时打印日志
+        if: failure()
+        run: docker compose logs --no-color | tail -200
+      - name: 清理
+        if: always()
+        run: docker compose down -v

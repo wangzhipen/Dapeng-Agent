@@ -95,3 +95,8 @@ func Load[T any](ctx context.Context, c *Collection, limit int) ([]T, error) {
 	}
 	return out, nil
 }
+
+// Pruner 是支持按时间批量清理的存储（PostgreSQL 和本地文件都支持），数据保留策略用。
+type Pruner interface {
+	DeleteBefore(ctx context.Context, kind string, before time.Time) (int64, error)
+}

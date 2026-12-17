@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"github.com/wangzhipen/Dapeng-Agent/internal/store"
 	"strconv"
 	"strings"
 
@@ -37,36 +38,9 @@ func OpenPGStore(ctx context.Context, dsn string, dim int) (*PGStore, error) {
 	}
 	s := &PGStore{db: db, dim: dim, ws: "default"}
 	// 表名带上向量维度：换用不同维度的向量模型时自动使用新表，避免维度不一致（需要重新导入文档）
-	stmts := []string{
-		`CREATE EXTENSION IF NOT EXISTS vector`,
-		`CREATE TABLE IF NOT EXISTS kb_documents (
-			id TEXT PRIMARY KEY,
-			title TEXT NOT NULL,
-			source TEXT NOT NULL,
-			tags TEXT NOT NULL DEFAULT '',
-			chunks INT NOT NULL,
-			runes INT NOT NULL,
-			hash TEXT NOT NULL,
-			created_at TIMESTAMPTZ NOT NULL)`,
-		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS kb_chunks (
-			id TEXT PRIMARY KEY,
-			doc_id TEXT NOT NULL REFERENCES kb_documents(id) ON DELETE CASCADE,
-			idx INT NOT NULL,
-			heading TEXT NOT NULL,
-			body TEXT NOT NULL,
-			embedding vector(%d) NOT NULL)`, dim),
-		`ALTER TABLE kb_documents ADD COLUMN IF NOT EXISTS workspace_id TEXT NOT NULL DEFAULT 'default'`,
-		`ALTER TABLE kb_chunks ADD COLUMN IF NOT EXISTS workspace_id TEXT NOT NULL DEFAULT 'default'`,
-		`CREATE INDEX IF NOT EXISTS kb_documents_ws ON kb_documents (workspace_id, created_at DESC)`,
-		`CREATE INDEX IF NOT EXISTS kb_chunks_ws ON kb_chunks (workspace_id)`,
-		`CREATE INDEX IF NOT EXISTS kb_chunks_doc ON kb_chunks (doc_id)`,
-		`CREATE INDEX IF NOT EXISTS kb_chunks_hnsw ON kb_chunks USING hnsw (embedding vector_cosine_ops)`,
-	}
-	for _, q := range stmts {
-		if _, err := db.ExecContext(ctx, s.q(q)); err != nil {
-			db.Close()
-			return nil, fmt.Errorf("初始化 pgvector 表失败: %w", err)
-		}
+	if err := EnsureTables(ctx, db, dim); err != nil {
+		db.Close()
+		return nil, err
 	}
 	var ver string
 	if err := db.QueryRowContext(ctx, `SELECT extversion FROM pg_extension WHERE extname='vector'`).Scan(&ver); err == nil {
@@ -210,4 +184,55 @@ func (s *PGStore) VectorSearch(ctx context.Context, vec []float32, k int) ([]Sco
 		out = append(out, sc)
 	}
 	return out, rows.Err()
+}
+
+// EnsureTables 建好（或升级）某个向量维度的知识库表。恢复备份时，备份里的维度可能和当前向量模型不同，也用它建表。
+func EnsureTables(ctx context.Context, db *sql.DB, dim int) error {
+	tmp := &PGStore{dim: dim}
+	migs := ragMigrations(dim)
+	for i := range migs {
+		for j, q := range migs[i].SQL {
+			migs[i].SQL[j] = tmp.q(q)
+		}
+	}
+	if _, err := store.Migrate(ctx, db, RagComponent(dim), migs); err != nil {
+		return fmt.Errorf("初始化 pgvector 表失败: %w", err)
+	}
+	return nil
+}
+
+// RagComponent 是某个向量维度的知识库表在 schema_migrations 里的组件名。
+// 表名带维度后缀，换用不同维度的向量模型时会建一套新表（需要重新导入文档），迁移也分开记录。
+func RagComponent(dim int) string { return "rag_" + strconv.Itoa(dim) }
+
+// ragMigrations 是知识库表的迁移（表名在执行前换成带维度后缀的实际表名）。
+// 第 1 版和早期版本启动时建的表完全一致，老库升级时直接记为已执行。
+func ragMigrations(dim int) []store.Migration {
+	return []store.Migration{
+		{Version: 1, Name: "kb_documents / kb_chunks", SQL: []string{
+			`CREATE EXTENSION IF NOT EXISTS vector`,
+			`CREATE TABLE IF NOT EXISTS kb_documents (
+				id TEXT PRIMARY KEY,
+				title TEXT NOT NULL,
+				source TEXT NOT NULL,
+				tags TEXT NOT NULL DEFAULT '',
+				chunks INT NOT NULL,
+				runes INT NOT NULL,
+				hash TEXT NOT NULL,
+				created_at TIMESTAMPTZ NOT NULL)`,
+			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS kb_chunks (
+				id TEXT PRIMARY KEY,
+				doc_id TEXT NOT NULL REFERENCES kb_documents(id) ON DELETE CASCADE,
+				idx INT NOT NULL,
+				heading TEXT NOT NULL,
+				body TEXT NOT NULL,
+				embedding vector(%d) NOT NULL)`, dim),
+			`ALTER TABLE kb_documents ADD COLUMN IF NOT EXISTS workspace_id TEXT NOT NULL DEFAULT 'default'`,
+			`ALTER TABLE kb_chunks ADD COLUMN IF NOT EXISTS workspace_id TEXT NOT NULL DEFAULT 'default'`,
+			`CREATE INDEX IF NOT EXISTS kb_documents_ws ON kb_documents (workspace_id, created_at DESC)`,
+			`CREATE INDEX IF NOT EXISTS kb_chunks_ws ON kb_chunks (workspace_id)`,
+			`CREATE INDEX IF NOT EXISTS kb_chunks_doc ON kb_chunks (doc_id)`,
+			`CREATE INDEX IF NOT EXISTS kb_chunks_hnsw ON kb_chunks USING hnsw (embedding vector_cosine_ops)`,
+		}},
+	}
 }

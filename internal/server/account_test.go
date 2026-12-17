@@ -64,13 +64,23 @@ func newAccountServer(t *testing.T) (*httptest.Server, *app.App) {
 
 func newAccountServerDB(t *testing.T, dsn, dataDir string) (*httptest.Server, *app.App) {
 	t.Helper()
+	return newAccountServerWith(t, dsn, dataDir, nil)
+}
+
+// newAccountServerWith 和 newAccountServerDB 一样，但可以在启动前改配置（限流、备份目录等）。
+func newAccountServerWith(t *testing.T, dsn, dataDir string, edit func(*app.Config)) (*httptest.Server, *app.App) {
+	t.Helper()
 	var handler http.Handler = http.NotFoundHandler()
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { handler.ServeHTTP(w, r) }))
 	t.Cleanup(ts.Close)
-	a, err := app.New(context.Background(), app.Config{
+	cfg := app.Config{
 		ConfigDir: "../..", DataDir: dataDir, Timezone: "Asia/Shanghai", LLMMode: "mock", DatabaseURL: dsn,
 		EmbedDim: 512, MockBiz: true, PublicURL: ts.URL, AdminEmail: "root@corp.test", AdminPassword: "rootpass1",
-	})
+	}
+	if edit != nil {
+		edit(&cfg)
+	}
+	a, err := app.New(context.Background(), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

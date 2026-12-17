@@ -32,6 +32,8 @@ type Server struct {
 	App    *app.App
 	Static fs.FS // 前端构建产物，可为 nil
 	evalMu sync.Mutex
+	mx     *metrics
+	lim    *limiter
 }
 
 // call 是一次已通过认证的请求的上下文。
@@ -69,6 +71,8 @@ func actorName(u auth.User) string {
 
 // Handler 返回路由。
 func (s *Server) Handler() http.Handler {
+	s.mx, s.lim = newMetrics(), newLimiter()
+	trustProxy.Store(s.App.Cfg.TrustProxy)
 	mux := http.NewServeMux()
 	// ws 注册空间级接口：需要登录，并且在当前空间里至少有 min 角色
 	ws := func(pattern string, min auth.Role, h handler) { mux.Handle(pattern, s.authed(h, scopeWorkspace, min)) }
@@ -173,14 +177,21 @@ func (s *Server) Handler() http.Handler {
 	ws("GET /api/traces/{id}", v, s.traceGet)
 	ws("GET /api/metrics", v, s.metrics)
 
+	// 运维
+	super("GET /api/admin/ops", s.opsStatus)
+	super("POST /api/admin/ops/backup", s.opsBackup)
+	super("POST /api/admin/ops/prune", s.opsPrune)
+
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
+	mux.HandleFunc("GET /readyz", s.readyz)
+	mux.HandleFunc("GET /metrics", s.handleMetrics)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { writeErr(w, 404, errors.New("接口不存在")) })
 
 	if s.App.Biz != nil {
 		mux.Handle("/mock/", s.App.Biz.Handler())
 	}
 	mux.Handle("/", s.static())
-	return logRequests(securityHeaders(mux))
+	return s.mx.middleware(logRequests(securityHeaders(mux)))
 }
 
 type scope int
@@ -217,6 +228,9 @@ func (s *Server) authed(h handler, sc scope, min auth.Role) http.Handler {
 		}
 		if p.User.MustChangePassword && p.Via == "session" && !passwordPaths[r.URL.Path] {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "请先修改初始密码", "code": "must_change_password"})
+			return
+		}
+		if !s.allow(w, r, p) {
 			return
 		}
 		switch sc {
@@ -291,7 +305,19 @@ func (s *Server) defaultWorkspace(u auth.User) string {
 	return auth.DefaultWorkspace
 }
 
+// clientIP 取调用方 IP。设置 TRUST_PROXY=true 时（服务放在自己的反向代理后面）使用 X-Forwarded-For 的第一个地址或 X-Real-IP。
 func clientIP(r *http.Request) string {
+	if trustProxy.Load() {
+		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+			first, _, _ := strings.Cut(xff, ",")
+			if ip := net.ParseIP(strings.TrimSpace(first)); ip != nil {
+				return ip.String()
+			}
+		}
+		if ip := net.ParseIP(strings.TrimSpace(r.Header.Get("X-Real-IP"))); ip != nil {
+			return ip.String()
+		}
+	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr

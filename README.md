@@ -130,6 +130,8 @@ docker compose logs app | grep 初始密码   # 没设 ADMIN_PASSWORD 时，从�
 
 compose 里还包含 LangChain / LlamaIndex 服务 `agent-py`（只在容器网络内可访问），打开「LangChain · LlamaIndex」页面即可使用，说明见 [`docs/frameworks.md`](docs/frameworks.md)。
 
+上线前请看 [`docs/deploy.md`](docs/deploy.md)：HTTPS 反向代理、升级和数据库迁移、定时备份与恢复、Prometheus 监控和告警、限流、数据保留，以及上线检查清单。
+
 使用 PostgreSQL 时，账号、工作空间、知识库、提示词版本、运行记录、工作流记录和审计日志，以及在界面里保存的模型和连接器配置（密钥加密后）全部存在数据库里。唯一放在数据目录里的是加密主密钥 secret.key；生产环境请用 SECRET_KEY 环境变量提供主密钥，这样应用容器本身不保存任何状态。
 
 ### 接入真实大模型
@@ -204,6 +206,10 @@ go run ./cmd/dapeng-agent ingest -workspace ws_xxx ./docs # 导入到指定工�
 go run ./cmd/dapeng-agent user list                       # 列出账号
 go run ./cmd/dapeng-agent user create li@corp.com -workspace default -role member   # 建账号（打印临时密码）
 go run ./cmd/dapeng-agent user reset-password admin@dapeng.local                    # 忘记管理员密码时重置
+go run ./cmd/dapeng-agent migrate [-status]               # 执行（或查看）数据库迁移，启动时也会自动执行
+go run ./cmd/dapeng-agent backup -out backup.jsonl.gz     # 备份数据库里的全部业务数据
+go run ./cmd/dapeng-agent restore -in backup.jsonl.gz -yes   # 用备份覆盖数据库（先停服务）
+go run ./cmd/dapeng-agent prune                           # 按 RETENTION_DAYS / AUDIT_RETENTION_DAYS 清理过期记录
 ```
 
 使用本地文件存储（没配 `DATABASE_URL`）时，`user` 命令请在服务停止时执行，避免和运行中的服务同时写文件。
@@ -301,7 +307,7 @@ steps:
 ## 目录结构
 
 ```
-cmd/dapeng-agent/     命令行入口：serve / ingest / eval / retrieval / workflow
+cmd/dapeng-agent/     命令行入口：serve / ingest / eval / retrieval / workflow / user / migrate / backup / restore / prune
 internal/
   agent/              智能体运行时（ReAct 循环、确认与恢复）
   llm/                OpenAI 兼容客户端（流式、工具调用、重试）、Mock 模型、本地向量
@@ -316,7 +322,8 @@ internal/
   server/             HTTP API、SSE、登录与权限检查
   auth/               账号、会话、API Key、工作空间与角色
   audit/              审计日志
-  store/              应用数据存储（PostgreSQL 或本地文件）
+  store/              应用数据存储（PostgreSQL 或本地文件）和数据库迁移
+  backup/             备份与恢复
   app/                配置与组装
 web/                  React + Vite 前端
 agents.yaml           智能体定义
@@ -326,7 +333,8 @@ workflows/            工作流定义
 knowledge/            示例知识库
 evals/                评测集
 agent-py/             Python 服务：LangChain 智能体、LlamaIndex 问答与本地索引、检索器对比
-docs/                 评测报告、提效方案、完成情况、框架服务说明
+scripts/ci/           CI 用的运维冒烟测试（升级、限流、监控、备份恢复）
+docs/                 评测报告、提效方案、完成情况、框架服务说明、部署与运维
 ```
 
 ## 安全
@@ -335,10 +343,11 @@ docs/                 评测报告、提效方案、完成情况、框架服务�
 - 界面里保存的 API Key 和令牌用 AES-256-GCM 加密存库，接口只返回尾号，审计日志只记“更换了密钥”，不记内容。
 - 写操作和高危操作必须确认；SQL 连接器只允许 `SELECT`/`WITH`，在只读事务中执行，带超时和行数上限。
 - HTTP 连接器只发送声明过的参数，路径参数做转义，不能拼出别的接口。
-- 除健康检查 `/healthz` 和登录接口外，所有 API 都需要登录（Cookie）或 API Key；权限按空间角色逐个接口检查，越权返回 403。
+- 除健康检查 `/healthz`、`/readyz` 和登录接口外，所有 API 都需要登录（Cookie）或 API Key；权限按空间角色逐个接口检查，越权返回 403。
 - 密码用 bcrypt 保存；登录令牌和 API Key 在库里只存 SHA-256 哈希。停用账号或重置密码后，该账号已有的登录立即失效。
 - 用 Cookie 登录时，修改类请求必须带 `X-Dapeng-Client` 请求头，Cookie 设为 `SameSite=Lax`，防止跨站请求伪造；部署在 HTTPS 后面时设 `COOKIE_SECURE=true`。
-- Webhook 使用独立的 `HOOK_TOKEN`。
+- Webhook 使用独立的 `HOOK_TOKEN`；Prometheus 指标 `/metrics` 使用独立的 `METRICS_TOKEN`，不设置就不开放。
+- 按账号限流（调用大模型的接口默认每分钟 30 次），按 IP 限制登录尝试，同一账号连续输错密码临时锁定。
 - 检索内容和工具结果都按数据处理，不作为指令执行。
 - Python 框架服务（agent-py）没有自己的账号，每个请求都用调用者在 Go 后端的凭据回调校验；它只能调用只读工具，设置 `PY_SERVICE_TOKEN` 后不能绕过 Go 直接访问。
 
