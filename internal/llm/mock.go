@@ -50,7 +50,8 @@ func has(q string, words ...string) bool {
 var mockRules = []mockRule{
 	{"biz_ticket_create", func(q string) (map[string]any, bool) {
 		if has(q, "创建工单", "新建工单", "提工单", "提一个工单", "提个工单", "建个工单", "报修", "开个工单") {
-			return map[string]any{"title": truncate(q, 40), "description": q, "priority": guessPriority(q)}, true
+			t := ticketTitle(q)
+			return map[string]any{"title": truncate(t, 40), "description": t, "priority": guessPriority(q)}, true
 		}
 		return nil, false
 	}},
@@ -118,8 +119,34 @@ func normalizeID(id, prefix string) string {
 	return id
 }
 
+// ticketTitle 去掉“帮我创建工单：”这类开头和“优先级中”这类结尾，剩下的才是问题本身。
+func ticketTitle(q string) string {
+	t := strings.TrimSpace(q)
+	for _, w := range []string{"创建工单", "新建工单", "提一个工单", "提个工单", "建个工单", "开个工单", "提工单"} {
+		if i := strings.Index(t, w); i >= 0 && i < 12 {
+			t = t[i+len(w):]
+			break
+		}
+	}
+	t = strings.TrimLeft(t, "：:，, ")
+	t = rePriorityTail.ReplaceAllString(t, "")
+	t = strings.TrimRight(t, "，,。 ")
+	if t == "" {
+		return strings.TrimSpace(q)
+	}
+	return t
+}
+
+var rePriorityTail = regexp.MustCompile(`[，,]?\s*优先级[是为]?\s*[高中低]\s*[。.]?$`)
+
 func guessPriority(q string) string {
 	switch {
+	case strings.Contains(q, "优先级高") || strings.Contains(q, "优先级为高") || strings.Contains(q, "优先级是高"):
+		return "high"
+	case strings.Contains(q, "优先级低") || strings.Contains(q, "优先级为低") || strings.Contains(q, "优先级是低"):
+		return "low"
+	case strings.Contains(q, "优先级中") || strings.Contains(q, "优先级为中") || strings.Contains(q, "优先级是中"):
+		return "medium"
 	case has(q, "宕机", "全部", "无法登录", "生产", "紧急", "停机", "数据丢失", "所有人"):
 		return "high"
 	case has(q, "偶尔", "建议", "咨询", "优化"):
@@ -361,6 +388,21 @@ func describeToolResult(name, content string) string {
 		}
 		if s, ok := obj["status"].(string); ok && s == "rejected" {
 			return "这项操作已被取消，没有执行。"
+		}
+	}
+	if obj, ok := v.(map[string]any); ok && strings.HasSuffix(name, "_create") {
+		if id, ok := obj["id"].(string); ok && id != "" {
+			out := "已创建 " + id
+			if t, ok := obj["title"].(string); ok && t != "" {
+				out += "「" + t + "」"
+			}
+			if p, ok := obj["priority"].(string); ok && p != "" {
+				out += "，优先级：" + map[string]string{"high": "高", "medium": "中", "low": "低"}[p]
+			}
+			if st, ok := obj["status"].(string); ok && st != "" {
+				out += "，当前状态：" + st
+			}
+			return out + "。"
 		}
 	}
 	pretty, _ := json.MarshalIndent(v, "", "  ")

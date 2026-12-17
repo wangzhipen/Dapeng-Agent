@@ -45,7 +45,7 @@ test('完整功能巡检', async ({ page }, info) => {
       await shot(page, info, '03-chat-confirm')
       await confirm.click()
       await finished(page.locator('.msg.assistant').last())
-      await expect.soft(page.locator('.tool-step').filter({ hasText: 'create_ticket' }).first()).toContainText('完成')
+      await expect.soft(page.locator('.tool-step').filter({ hasText: 'ticket_create' }).first()).toContainText('完成')
     } else {
       expect.soft(false, '模型没有调用创建工单的工具').toBe(true)
     }
@@ -133,7 +133,8 @@ test('完整功能巡检', async ({ page }, info) => {
     await page.getByLabel('问题').fill('出差住宿标准是多少？')
     await page.getByRole('button', { name: '提问' }).click()
     await expect(page.getByRole('heading', { name: '回答' })).toBeVisible()
-    await expect.soft(page.locator('.bubble').first()).toContainText('500')
+    // 演示模式只摘录最相关的一句，真实模型要答出具体金额
+    await expect.soft(page.locator('.bubble').first()).toContainText(REAL ? '500' : '住宿')
     await shot(page, info, '50-frameworks-agent')
     await tab(page, 'LlamaIndex 问答')
     await shot(page, info, '51-frameworks-query')
