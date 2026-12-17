@@ -25,10 +25,28 @@ jobs:
     env:
       HAS_KEY: ${{ secrets.OPENAI_API_KEY != '' }}
     steps:
+      # 只报告每个名字有没有配置、配在哪，不打印任何值。
       - name: 检查是否配置了模型密钥
+        env:
+          S_KEY: ${{ secrets.OPENAI_API_KEY != '' }}
+          S_BASE: ${{ secrets.OPENAI_BASE_URL != '' }}
+          S_MODEL: ${{ secrets.OPENAI_MODEL != '' }}
+          V_KEY: ${{ vars.OPENAI_API_KEY != '' }}
+          V_BASE: ${{ vars.OPENAI_BASE_URL != '' }}
+          V_MODEL: ${{ vars.OPENAI_MODEL != '' }}
         run: |
+          {
+            echo "| 名称 | Secrets | Variables |"
+            echo "|---|---|---|"
+            echo "| OPENAI_API_KEY | $S_KEY | $V_KEY |"
+            echo "| OPENAI_BASE_URL | $S_BASE | $V_BASE |"
+            echo "| OPENAI_MODEL | $S_MODEL | $V_MODEL |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$V_KEY" = "true" ]; then
+            echo "OPENAI_API_KEY 放在了 Variables 里，Variables 不加密也不会在日志里打码，请删掉它并改放到 Secrets 里" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
           if [ "$HAS_KEY" != "true" ]; then
-            echo "没有配置 OPENAI_API_KEY，跳过真实模型验证" >> "$GITHUB_STEP_SUMMARY"
+            echo "Secrets 里没有 OPENAI_API_KEY，跳过真实模型验证" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
       - uses: actions/checkout@v4
@@ -43,8 +61,8 @@ jobs:
         if: env.HAS_KEY == 'true'
         env:
           KEY: ${{ secrets.OPENAI_API_KEY }}
-          BASE: ${{ secrets.OPENAI_BASE_URL }}
-          MODEL: ${{ secrets.OPENAI_MODEL }}
+          BASE: ${{ secrets.OPENAI_BASE_URL || vars.OPENAI_BASE_URL }}
+          MODEL: ${{ secrets.OPENAI_MODEL || vars.OPENAI_MODEL }}
         run: |
           BASE="${BASE:-https://api.openai.com/v1}"
           BASE="${BASE%/}"
