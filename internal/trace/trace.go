@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -143,6 +144,58 @@ func (s *Store) Recent(n int, kind string) []Record {
 		}
 	}
 	return out
+}
+
+// Filter 是运行记录的筛选条件，空字段表示不限。
+type Filter struct {
+	Kind     string    // chat | workflow | eval
+	Status   string    // done | error | waiting_confirm | rejected | cancelled …；"failed" 表示 error 和 rejected
+	Keyword  string    // 在问题、回答、错误、智能体、工具名里找，不区分大小写
+	Since    time.Time // 只要这个时间以后开始的
+	Feedback int       // 1 只要有用，-1 只要没用
+	Limit    int
+}
+
+// Search 按条件返回最近的记录（新的在前）。
+func (s *Store) Search(f Filter) []Record {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	kw := strings.ToLower(strings.TrimSpace(f.Keyword))
+	var out []Record
+	for i := len(s.records) - 1; i >= 0 && (f.Limit <= 0 || len(out) < f.Limit); i-- {
+		r := s.records[i]
+		if !f.Since.IsZero() && r.StartedAt.Before(f.Since) {
+			continue
+		}
+		if f.Kind != "" && r.Kind != f.Kind {
+			continue
+		}
+		if f.Status != "" {
+			if f.Status == "failed" {
+				if r.Status != "error" && r.Status != "rejected" {
+					continue
+				}
+			} else if r.Status != f.Status {
+				continue
+			}
+		}
+		if f.Feedback != 0 && r.Feedback != f.Feedback {
+			continue
+		}
+		if kw != "" && !recordHas(r, kw) {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func recordHas(r Record, kw string) bool {
+	parts := []string{r.Question, r.Answer, r.Error, r.Agent, r.ID, r.PromptVersion}
+	for _, st := range r.Steps {
+		parts = append(parts, st.Name)
+	}
+	return strings.Contains(strings.ToLower(strings.Join(parts, "\n")), kw)
 }
 
 // ToolStat 是单个工具的统计。

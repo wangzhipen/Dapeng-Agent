@@ -761,7 +761,8 @@ export async function download(path: string, fallbackName: string) {
   if (!res.ok) await handle(res)
   const disp = res.headers.get('Content-Disposition') ?? ''
   const m = /filename\*=UTF-8''([^;]+)/.exec(disp)
-  const name = m ? decodeURIComponent(m[1]) : fallbackName
+  const plain = /filename="([^"]+)"/.exec(disp)
+  const name = m ? decodeURIComponent(m[1]) : plain ? plain[1] : fallbackName
   const url = URL.createObjectURL(await res.blob())
   const a = document.createElement('a')
   a.href = url

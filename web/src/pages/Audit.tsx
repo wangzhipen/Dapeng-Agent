@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
-import { api, fmtTime, type AuditEntry } from '../api'
-import { Icon, Loading } from '../ui'
+import { useEffect, useMemo, useState } from 'react'
+import { api, download, fmtTime, type AuditEntry } from '../api'
+import { Empty, ErrorState, Icon, Loading, useToast } from '../ui'
 
 // 审计动作的中文名
 export const actionName: Record<string, string> = {
@@ -45,26 +45,87 @@ const FILTERS = [
   ['workspace.', '空间'],
 ] as const
 
-const resultName = { ok: '成功', failed: '失败', denied: '被拒绝' }
+const resultName: Record<string, string> = { ok: '成功', failed: '失败', denied: '被拒绝' }
+
+const RANGES = [
+  ['1', '近 1 天'],
+  ['7', '近 7 天'],
+  ['30', '近 30 天'],
+  ['90', '近 90 天'],
+  ['', '全部时间'],
+] as const
+
+const PAGE = 100
 
 // AuditLog 显示审计日志。path 为 /api/audit（当前空间）或 /api/admin/audit（平台级）。
 export function AuditLog({ path }: { path: string }) {
   const [entries, setEntries] = useState<AuditEntry[] | null>(null)
   const [action, setAction] = useState('')
+  const [result, setResult] = useState('')
+  const [days, setDays] = useState('30')
+  const [kw, setKw] = useState('')
+  const [q, setQ] = useState('')
+  const [limit, setLimit] = useState(PAGE)
   const [err, setErr] = useState('')
+  const [exporting, setExporting] = useState(false)
+  const [reload, setReload] = useState(0)
+  const toast = useToast()
+
+  // 输入关键词后停顿一下再查，避免每敲一个字查一次
+  useEffect(() => {
+    const t = setTimeout(() => setQ(kw.trim()), 350)
+    return () => clearTimeout(t)
+  }, [kw])
+
+  const query = useMemo(() => {
+    const p = new URLSearchParams()
+    if (action) p.set('action', action)
+    if (result) p.set('result', result)
+    if (q) p.set('q', q)
+    if (days) p.set('since', new Date(Date.now() - Number(days) * 86400_000).toISOString().replace(/\.\d+Z$/, 'Z'))
+    return p
+  }, [action, result, q, days])
+
+  useEffect(() => setLimit(PAGE), [query])
 
   useEffect(() => {
-    setEntries(null)
+    let live = true
+    setErr('')
+    const p = new URLSearchParams(query)
+    p.set('limit', String(limit + 1)) // 多要一条，用来判断还有没有更多
     const sep = path.includes('?') ? '&' : '?'
     api
-      .get<AuditEntry[]>(`${path}${sep}limit=300&action=${encodeURIComponent(action)}`)
-      .then(setEntries)
-      .catch((e) => setErr(e.message))
-  }, [path, action])
+      .get<AuditEntry[]>(`${path}${sep}${p}`)
+      .then((r) => live && setEntries(r))
+      .catch((e) => live && setErr(e.message))
+    return () => {
+      live = false
+    }
+  }, [path, query, limit, reload])
+
+  const exportCSV = async () => {
+    setExporting(true)
+    try {
+      const p = new URLSearchParams(query)
+      p.set('limit', '5000')
+      p.set('format', 'csv')
+      const sep = path.includes('?') ? '&' : '?'
+      await download(`${path}${sep}${p}`, 'audit.csv')
+      toast('已导出（最多 5000 条）', 'ok')
+    } catch (e) {
+      toast(`导出失败：${(e as Error).message}`, 'error')
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  const shown = entries?.slice(0, limit) ?? null
+  const more = (entries?.length ?? 0) > limit
+  const filtered = !!(action || result || q)
 
   return (
     <section className="card">
-      <div className="row between">
+      <div className="row between wrap">
         <h3>操作记录</h3>
         <div className="tabs">
           {FILTERS.map(([v, n]) => (
@@ -74,30 +135,60 @@ export function AuditLog({ path }: { path: string }) {
           ))}
         </div>
       </div>
-      {err && <div className="error">{err}</div>}
-      {entries === null ? (
+      <div className="row wrap audit-filters">
+        <label className="search">
+          <Icon name="search" size={15} />
+          <input value={kw} onChange={(e) => setKw(e.target.value)} placeholder="搜操作人、对象、说明或 IP" aria-label="搜索操作记录" />
+        </label>
+        <select value={days} onChange={(e) => setDays(e.target.value)} aria-label="时间范围">
+          {RANGES.map(([v, n]) => (
+            <option key={v} value={v}>{n}</option>
+          ))}
+        </select>
+        <select value={result} onChange={(e) => setResult(e.target.value)} aria-label="结果">
+          <option value="">全部结果</option>
+          <option value="ok">成功</option>
+          <option value="failed">失败</option>
+          <option value="denied">被拒绝</option>
+        </select>
+        <span className="grow" />
+        <button onClick={exportCSV} disabled={exporting || !entries?.length}>
+          <Icon name="download" size={15} /> {exporting ? '导出中…' : '导出 CSV'}
+        </button>
+      </div>
+      {err ? (
+        <ErrorState error={err} retry={() => setReload((n) => n + 1)} />
+      ) : shown === null ? (
         <Loading />
-      ) : entries.length === 0 ? (
-        <p className="muted">没有记录。</p>
+      ) : shown.length === 0 ? (
+        <Empty icon="audit" title={filtered ? '没有符合条件的记录' : '这段时间没有操作记录'} desc={filtered ? '换个关键词或放宽筛选条件试试。' : '登录、知识库修改、提示词发布、审批等操作都会记在这里。'} />
       ) : (
-        <table>
-          <thead>
-            <tr><th>时间</th><th>操作人</th><th>操作</th><th>对象</th><th>说明</th><th>结果</th><th>IP</th></tr>
-          </thead>
-          <tbody>
-            {entries.map((e) => (
-              <tr key={e.id}>
-                <td><small>{fmtTime(e.time)}</small></td>
-                <td><small>{e.actor}</small></td>
-                <td>{actionName[e.action] ?? e.action}</td>
-                <td className="clip"><div>{e.target}</div></td>
-                <td className="clip"><div><small>{e.detail}</small></div></td>
-                <td><span className={`chip ${e.result === 'ok' ? 'ok' : 'bad'}`}>{resultName[e.result] ?? e.result}</span></td>
-                <td><small className="muted">{e.ip}</small></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr><th>时间</th><th>操作人</th><th>操作</th><th>对象</th><th>说明</th><th>结果</th><th>IP</th></tr>
+              </thead>
+              <tbody>
+                {shown.map((e) => (
+                  <tr key={e.id}>
+                    <td><small>{fmtTime(e.time)}</small></td>
+                    <td><small>{e.actor}</small></td>
+                    <td>{actionName[e.action] ?? e.action}</td>
+                    <td className="clip"><div title={e.target}>{e.target}</div></td>
+                    <td className="clip"><div title={e.detail}><small>{e.detail}</small></div></td>
+                    <td><span className={`chip ${e.result === 'ok' ? 'ok' : 'bad'}`}>{resultName[e.result] ?? e.result}</span></td>
+                    <td><small className="muted">{e.ip}</small></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="row between list-foot">
+            <small className="muted">显示 {shown.length} 条{more ? '，还有更多' : ''}</small>
+            {more && <button onClick={() => setLimit((l) => l + PAGE)}>加载更多</button>}
+          </div>
+        </>
       )}
     </section>
   )

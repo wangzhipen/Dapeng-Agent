@@ -69,7 +69,44 @@ type Query struct {
 	Workspace string
 	Action    string // 前缀匹配，如 "member."
 	Actor     string // 用户 ID
-	Limit     int
+	Result    string // ok | failed | denied
+	Keyword   string // 在操作人、动作、对象、说明、IP 里找，不区分大小写
+	Since     time.Time
+	Until     time.Time
+	Limit     int // 最多 MaxLimit 条
+}
+
+// MaxLimit 是一次查询最多返回的条数（导出也受此限制）。
+const MaxLimit = 5000
+
+func (q Query) filtered() bool {
+	return q.Action != "" || q.Actor != "" || q.Result != "" || q.Keyword != "" || !q.Since.IsZero() || !q.Until.IsZero()
+}
+
+func (q Query) match(e Entry) bool {
+	if q.Action != "" && !strings.HasPrefix(e.Action, q.Action) {
+		return false
+	}
+	if q.Actor != "" && e.ActorID != q.Actor {
+		return false
+	}
+	if q.Result != "" && e.Result != q.Result {
+		return false
+	}
+	if !q.Since.IsZero() && e.Time.Before(q.Since) {
+		return false
+	}
+	if !q.Until.IsZero() && !e.Time.Before(q.Until) {
+		return false
+	}
+	if q.Keyword != "" {
+		k := strings.ToLower(q.Keyword)
+		hay := strings.ToLower(strings.Join([]string{e.Actor, e.ActorID, e.Action, e.Target, e.Detail, e.IP}, "\n"))
+		if !strings.Contains(hay, k) {
+			return false
+		}
+	}
+	return true
 }
 
 // List 返回最近的记录（新的在前）。
@@ -80,12 +117,15 @@ func (l *Log) List(ctx context.Context, q Query) ([]Entry, error) {
 	if q.Workspace == "" {
 		q.Workspace = store.Global
 	}
-	if q.Limit <= 0 || q.Limit > 500 {
+	if q.Limit <= 0 {
 		q.Limit = 200
 	}
+	if q.Limit > MaxLimit {
+		q.Limit = MaxLimit
+	}
 	scan := q.Limit
-	if q.Action != "" || q.Actor != "" {
-		scan = 5000 // 有筛选条件时多读一些再过滤
+	if q.filtered() {
+		scan = 20000 // 有筛选条件时多读一些再过滤
 	}
 	all, err := store.Load[Entry](ctx, store.Of(l.st, kind, q.Workspace), scan)
 	if err != nil {
@@ -93,10 +133,7 @@ func (l *Log) List(ctx context.Context, q Query) ([]Entry, error) {
 	}
 	out := make([]Entry, 0, q.Limit)
 	for _, e := range all {
-		if q.Action != "" && !strings.HasPrefix(e.Action, q.Action) {
-			continue
-		}
-		if q.Actor != "" && e.ActorID != q.Actor {
+		if !q.match(e) {
 			continue
 		}
 		out = append(out, e)

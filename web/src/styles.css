@@ -340,6 +340,8 @@ td.actions { white-space: nowrap; }
 .composer { display: flex; gap: 10px; align-items: flex-end; border: 1px solid var(--border-strong); background: var(--panel); border-radius: 14px; padding: 8px 8px 8px 12px; box-shadow: var(--shadow); }
 .composer:focus-within { border-color: var(--primary); box-shadow: var(--ring); }
 .composer textarea { flex: 1; border: none; box-shadow: none; padding: 6px 0; min-height: 40px; max-height: 200px; background: transparent; }
+.composer button.stop { min-height: 38px; padding: 6px 16px; border-radius: 10px; border-color: var(--bad); color: var(--bad); }
+.composer button.stop:hover { background: color-mix(in srgb, var(--bad) 10%, transparent); }
 .composer textarea:focus { box-shadow: none; }
 .composer button.primary { min-height: 38px; padding: 6px 16px; border-radius: 10px; }
 .empty { margin: auto; text-align: center; color: var(--muted); display: flex; flex-direction: column; align-items: center; gap: 8px; }
@@ -700,3 +702,13 @@ button.wf-subcard-head { border: none; background: transparent; box-shadow: none
   .main table { display: block; overflow-x: auto; max-width: 100%; }
   .toasts { left: 12px; right: 12px; bottom: 12px; }
 }
+
+/* 列表筛选栏 */
+.audit-filters { gap: 8px; margin: 12px 0 4px; }
+.audit-filters select { width: auto; }
+label.search { display: flex; align-items: center; gap: 6px; flex: 1 1 240px; max-width: 360px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--panel); color: var(--muted); }
+label.search input { border: 0; background: transparent; padding: 8px 0; box-shadow: none; min-width: 0; flex: 1; }
+label.search:focus-within { border-color: var(--primary); box-shadow: var(--ring); }
+label.search input:focus { box-shadow: none; }
+.table-wrap { overflow-x: auto; max-width: 100%; }
+.list-foot { margin-top: 10px; }

@@ -221,6 +221,13 @@ test('完整功能巡检', async ({ page }, info) => {
     await shot(page, info, '61-members')
     await open(page, 'audit', '审计日志')
     await expect(page.locator('main table tbody tr').first()).toBeVisible()
+    await page.getByLabel('搜索操作记录').fill('__没有这个关键词__')
+    await expect(page.getByText('没有符合条件的记录')).toBeVisible()
+    await page.getByLabel('搜索操作记录').fill('')
+    await expect(page.locator('main table tbody tr').first()).toBeVisible()
+    const csv = page.waitForEvent('download')
+    await page.getByRole('button', { name: '导出 CSV' }).click()
+    expect((await csv).suggestedFilename()).toMatch(/\.csv$/)
     await shot(page, info, '62-audit')
   })
 

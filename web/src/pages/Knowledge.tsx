@@ -27,6 +27,8 @@ export default function KnowledgePage() {
   const [msg, setMsg] = useState('')
   const [uploads, setUploads] = useState<{ name: string; state: 'pending' | 'ok' | 'error'; detail?: string }[]>([])
   const [view, setView] = useState<{ doc: Doc; chunks: DocChunk[] } | null>(null)
+  const [docQ, setDocQ] = useState('')
+  const shownDocs = docQ.trim() ? docs.filter((d) => `${d.title}\n${d.source}`.toLowerCase().includes(docQ.trim().toLowerCase())) : docs
 
   const load = () => api.get<{ documents: Doc[] }>('/api/kb/docs').then((r) => setDocs(r.documents ?? []))
   const loadCfg = () => api.get<KBConfigView>('/api/kb/config').then(setCfg)
@@ -145,14 +147,23 @@ export default function KnowledgePage() {
           </section>}
 
           <section className="card">
-            <h3>文档列表（{docs.length}）</h3>
+            <div className="row between wrap">
+              <h3>文档列表（{docQ.trim() ? `${shownDocs.length} / ${docs.length}` : docs.length}）</h3>
+              {docs.length > 0 && (
+                <label className="search">
+                  <Icon name="search" size={15} />
+                  <input value={docQ} onChange={(e) => setDocQ(e.target.value)} placeholder="按标题或来源筛选" aria-label="筛选文档" />
+                </label>
+              )}
+            </div>
             {!canEdit && msg && <p className="error">{msg}</p>}
+            {docQ.trim() && shownDocs.length === 0 && <p className="muted">没有标题或来源包含“{docQ.trim()}”的文档。</p>}
             <table>
               <thead>
                 <tr><th>标题</th><th>来源</th><th>块数</th><th>导入时间</th><th></th></tr>
               </thead>
               <tbody>
-                {docs.map((d) => (
+                {shownDocs.map((d) => (
                   <tr key={d.id}>
                     <td>{d.title}</td>
                     <td><small>{d.source}</small></td>

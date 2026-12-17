@@ -266,6 +266,10 @@ func (a *Agent) loop(ctx context.Context, run *Run, dryRun bool, emit func(Event
 		if err != nil {
 			step.Error = err.Error()
 			run.Trace.Steps = append(run.Trace.Steps, step)
+			if errors.Is(ctx.Err(), context.Canceled) {
+				// 用户点了「停止」或关掉了页面：记为已取消，不算失败
+				return a.finish(run, "cancelled", ctx.Err(), emit)
+			}
 			return a.finish(run, "error", err, emit)
 		}
 		if len(resp.ToolCalls) > 0 {

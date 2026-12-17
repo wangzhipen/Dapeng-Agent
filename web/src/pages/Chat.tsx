@@ -3,7 +3,7 @@ import { api, atLeast, stream, type AgentEvent, type Conversation, type Hit, typ
 import { ConversationList } from './chat/Conversations'
 import { useSession } from '../session'
 import Markdown from '../Markdown'
-import { Icon } from '../ui'
+import { Icon, useToast } from '../ui'
 
 interface ToolStep {
   id: string
@@ -29,6 +29,7 @@ interface Msg {
   pending?: Pending | null
   meta?: { tokens?: number; durationMs?: number; promptVersion?: string }
   error?: string
+  stopped?: boolean
   feedback?: number
   createdAt?: string
 }
@@ -37,6 +38,7 @@ const RISK: Record<string, string> = { read: '只读', write: '写操作', dange
 
 export default function ChatPage() {
   const canConfirm = atLeast(useSession().role, 'member')
+  const toast = useToast()
   const [agents, setAgents] = useState<Profile[]>([])
   const [agent, setAgent] = useState('')
   const [tools, setTools] = useState<ToolInfo[]>([])
@@ -157,37 +159,67 @@ export default function ChatPage() {
     })
   }
 
-  const send = async (q?: string) => {
-    const question = (q ?? input).trim()
-    if (!question || busy) return
-    const history = msgs.filter((m) => m.content && !m.pending).map((m) => ({ role: m.role, content: m.content }))
-    const now = new Date().toISOString()
-    setMsgs((p) => [...p, { role: 'user', content: question, createdAt: now }, { role: 'assistant', content: '', createdAt: now }])
-    setInput('')
+  // 正在生成的请求；点「停止」时中断，后端随之取消模型调用
+  const abortRef = useRef<AbortController | null>(null)
+  const markStopped = () =>
+    setMsgs((prev) => {
+      const list = [...prev]
+      const last = list[list.length - 1]
+      if (last?.role === 'assistant') list[list.length - 1] = { ...last, stopped: true, pending: null }
+      return list
+    })
+  const run = async (fn: (signal: AbortSignal) => Promise<void>, runId: string) => {
+    const ctl = new AbortController()
+    abortRef.current = ctl
     setBusy(true)
     try {
-      await ensureConv()
-      await stream('/api/chat', { agent, question, history, promptVersion: version }, apply)
+      await fn(ctl.signal)
     } catch (err) {
-      apply({ type: 'error', runId: '', data: (err as Error).message })
+      if (ctl.signal.aborted) markStopped()
+      else apply({ type: 'error', runId, data: (err as Error).message })
     } finally {
+      abortRef.current = null
       setBusy(false)
       setSaveTick((t) => t + 1)
+    }
+  }
+  const stop = () => abortRef.current?.abort()
+
+  const send = async (q?: string, base?: Msg[]) => {
+    const question = (q ?? input).trim()
+    if (!question || busy) return
+    const prior = base ?? msgs
+    const history = prior.filter((m) => m.content && !m.pending).map((m) => ({ role: m.role, content: m.content }))
+    const now = new Date().toISOString()
+    setMsgs([...prior, { role: 'user', content: question, createdAt: now }, { role: 'assistant', content: '', createdAt: now }])
+    if (!q) setInput('')
+    await run(async (signal) => {
+      await ensureConv()
+      await stream('/api/chat', { agent, question, history, promptVersion: version }, apply, signal)
+    }, '')
+  }
+
+  // 重新回答最后一个问题：去掉上一轮的问答，用同样的上下文再问一次
+  const regenerate = () => {
+    const i = msgs.map((m) => m.role).lastIndexOf('user')
+    if (i < 0 || busy) return
+    send(msgs[i].content, msgs.slice(0, i))
+  }
+
+  const copy = async (m: Msg) => {
+    try {
+      await navigator.clipboard.writeText(m.content)
+      toast('已复制回答', 'ok')
+    } catch {
+      toast('浏览器不允许复制，请手动选择文字复制', 'error')
     }
   }
 
   const confirm = async (m: Msg, approve: boolean) => {
     if (!m.runId) return
-    setBusy(true)
+    const runId = m.runId
     setMsgs((p) => p.map((x) => (x === m ? { ...x, pending: null, content: '' } : x)))
-    try {
-      await stream(`/api/runs/${m.runId}/confirm`, { approve }, apply)
-    } catch (err) {
-      apply({ type: 'error', runId: m.runId, data: (err as Error).message })
-    } finally {
-      setBusy(false)
-      setSaveTick((t) => t + 1)
-    }
+    await run((signal) => stream(`/api/runs/${runId}/confirm`, { approve }, apply, signal), runId)
   }
 
   const feedback = async (m: Msg, score: number) => {
@@ -285,13 +317,28 @@ export default function ChatPage() {
                 </div>
               )}
               {m.error && <div className="bubble error">出错了：{m.error}</div>}
-              {m.role === 'assistant' && m.meta?.durationMs !== undefined && (
+              {m.stopped && <div className="muted small">已停止生成</div>}
+              {m.role === 'assistant' && !busy && (m.meta?.durationMs !== undefined || m.stopped || m.error) && (
                 <div className="meta">
-                  <span>提示词 {m.meta.promptVersion}</span>
-                  <span>{m.meta.tokens} tokens</span>
-                  <span>{m.meta.durationMs} ms</span>
-                  <button className={`link ${m.feedback === 1 ? 'on' : ''}`} onClick={() => feedback(m, 1)}>👍 有用</button>
-                  <button className={`link ${m.feedback === -1 ? 'on' : ''}`} onClick={() => feedback(m, -1)}>👎 不准</button>
+                  {m.meta?.durationMs !== undefined && (
+                    <>
+                      <span>提示词 {m.meta.promptVersion}</span>
+                      <span>{m.meta.tokens} tokens</span>
+                      <span>{m.meta.durationMs} ms</span>
+                    </>
+                  )}
+                  {m.content && (
+                    <button className="link" onClick={() => copy(m)} title="复制回答"><Icon name="copy" size={13} /> 复制</button>
+                  )}
+                  {i === msgs.length - 1 && (
+                    <button className="link" onClick={regenerate} title="用同样的问题再回答一次"><Icon name="refresh" size={13} /> 重新回答</button>
+                  )}
+                  {m.runId && m.meta?.durationMs !== undefined && (
+                    <>
+                      <button className={`link ${m.feedback === 1 ? 'on' : ''}`} onClick={() => feedback(m, 1)}>👍 有用</button>
+                      <button className={`link ${m.feedback === -1 ? 'on' : ''}`} onClick={() => feedback(m, -1)}>👎 不准</button>
+                    </>
+                  )}
                 </div>
               )}
             </div>
@@ -313,10 +360,17 @@ export default function ChatPage() {
             placeholder="输入问题，Enter 发送，Shift+Enter 换行"
             rows={2}
           />
-          <button className="primary" onClick={() => send()} disabled={busy || !input.trim()}>
-            <Icon name="send" />
-            发送
-          </button>
+          {busy ? (
+            <button className="stop" onClick={stop} title="停止生成">
+              <Icon name="close" />
+              停止
+            </button>
+          ) : (
+            <button className="primary" onClick={() => send()} disabled={!input.trim()}>
+              <Icon name="send" />
+              发送
+            </button>
+          )}
         </div>
       </div>
 
