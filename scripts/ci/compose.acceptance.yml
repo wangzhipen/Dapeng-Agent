@@ -2,6 +2,10 @@
 # 不写进 .env 或任何文件。只在 .github/workflows/acceptance.yml 里和 docker-compose.yml 一起使用。
 services:
   app:
+    build:
+      context: .
+      args:
+        VERSION: ${VERSION:-dev}
     environment:
       LLM_MODE: openai
       LLM_BASE_URL: ${LLM_BASE_URL:?}

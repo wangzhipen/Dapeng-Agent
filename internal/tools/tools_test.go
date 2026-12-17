@@ -104,6 +104,19 @@ func TestHTTPConnectorAgainstMockSystem(t *testing.T) {
 	if !create.Risk.NeedsConfirm() {
 		t.Fatal("创建工单是写操作，应需要确认")
 	}
+	// 带上调用者时，业务系统用它作报修人；没有调用者时用默认值
+	ctx := WithActor(context.Background(), Actor{Email: "lina@example.com", Name: "李娜", Workspace: "default"})
+	made, err := create.Run(ctx, map[string]any{"title": "投影仪坏了", "description": "3 楼会议室"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := made.(map[string]any); m["reporter"] != "李娜" {
+		t.Fatalf("报修人应为调用者：%v", made)
+	}
+	made, _ = create.Run(context.Background(), map[string]any{"title": "打印机卡纸", "description": "5 楼"})
+	if m, _ := made.(map[string]any); m["reporter"] != "智能助手" {
+		t.Fatalf("没有调用者时报修人应为默认值：%v", made)
+	}
 	// 路径参数会被转义，不能拼出别的接口
 	if _, err := tool.Run(context.Background(), map[string]any{"id": "../orders/SO-20261201"}); err == nil {
 		t.Fatal("非法 id 应返回错误")

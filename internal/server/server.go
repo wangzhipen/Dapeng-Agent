@@ -2,6 +2,7 @@
 package server
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"github.com/wangzhipen/Dapeng-Agent/internal/app"
 	"github.com/wangzhipen/Dapeng-Agent/internal/audit"
 	"github.com/wangzhipen/Dapeng-Agent/internal/auth"
+	"github.com/wangzhipen/Dapeng-Agent/internal/tools"
 )
 
 // SessionCookie 是浏览器登录用的 Cookie 名。
@@ -60,6 +62,11 @@ func (c *call) audit(s *Server, r *http.Request, action, target, detail string, 
 		}
 	}
 	s.App.Audit.Write(r.Context(), e)
+}
+
+// toolCtx 在请求的 ctx 里带上调用者，连接器调用业务系统时通过请求头告诉对方是谁在操作。
+func (c *call) toolCtx(r *http.Request) context.Context {
+	return tools.WithActor(r.Context(), tools.Actor{Email: c.P.User.Email, Name: c.P.User.Name, Workspace: c.WS})
 }
 
 func actorName(u auth.User) string {

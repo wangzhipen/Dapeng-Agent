@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -177,7 +178,14 @@ func (s *Server) createTicket(w http.ResponseWriter, r *http.Request) {
 		in.Priority = "medium"
 	}
 	if in.Reporter == "" {
-		in.Reporter = "智能助手"
+		// 平台通过请求头告知是谁在操作，用作报修人
+		if name, err := url.QueryUnescape(r.Header.Get("X-Dapeng-User-Name")); err == nil && name != "" {
+			in.Reporter = name
+		} else if email := r.Header.Get("X-Dapeng-User"); email != "" {
+			in.Reporter = email
+		} else {
+			in.Reporter = "智能助手"
+		}
 	}
 	in.CreatedAt, in.UpdatedAt = s.now(), s.now()
 	s.tickets[in.ID] = &in

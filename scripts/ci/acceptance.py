@@ -356,12 +356,13 @@ def _():
     done = admin.confirm(r["runId"], True)
     assert not done["error"], f"确认后出错：{done['error']}"
     assert re.search(r"T-\d{4}", done["answer"]), f"确认后回答里没有新工单号：{short(done['answer'])}"
-    return f"确认卡片：{tool} {short(r['confirm'].get('summary', ''), 60)}；确认后：{short(done['answer'], 80)}"
+    return f"确认卡片：{short(r['confirm'].get('summary', '') or tool, 60)}；确认后：{short(done['answer'], 80)}"
 
 
 @check("工具调用（真实模型）", "拒绝确认时不执行")
 def _():
-    r = admin.chat("帮我新建工单：财务系统打不开了")
+    # 信息给全，避免模型先追问细节（信息不全时追问是正常表现）
+    r = admin.chat("帮我创建工单：财务报销系统登录页打不开，全部门都受影响，类别运维，优先级高")
     assert r["confirm"], f"没有请求确认：{short(r['answer'])}"
     done = admin.confirm(r["runId"], False)
     assert not re.search(r"已创建|创建成功", done["answer"]) or "取消" in done["answer"], f"拒绝后仍说已创建：{short(done['answer'])}"
@@ -371,7 +372,7 @@ def _():
 @check("工具调用（真实模型）", "只读成员不能执行写操作")
 def _():
     v: Client = state["viewer"]
-    r = v.chat("帮我创建工单：打印机卡纸")
+    r = v.chat("帮我创建工单：5 楼东侧打印机卡纸，类别设备报修，优先级低")
     text = (r["answer"] + r["error"])
     if r["confirm"]:
         st = 0
@@ -539,7 +540,7 @@ def _():
     assert items, "没有对话链路"
     m = admin.json("GET", "/api/metrics")
     assert (m.get("totalTokens") or 0) > 0, "token 统计为 0"
-    return f"{len(items)} 条链路，成功率 {m.get('successRate')}，平均 {m.get('avgLatencyMs')} ms，共 {m.get('totalTokens')} tokens"
+    return f"{len(items)} 条链路，成功率 {float(m.get('successRate') or 0):.0%}，平均 {float(m.get('avgLatencyMs') or 0):.0f} ms，共 {m.get('totalTokens')} tokens"
 
 
 @check("审计", "关键操作都有记录")

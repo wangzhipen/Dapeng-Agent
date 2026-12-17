@@ -60,6 +60,7 @@ jobs:
       - name: 从零部署（docker compose，全新数据卷）
         env:
           LLM_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          VERSION: ${{ github.ref_type == 'tag' && github.ref_name || format('acceptance-{0}', github.sha) }}
           EMBED_MODEL: ${{ secrets.OPENAI_EMBED_MODEL || 'local-hash' }}
           EMBED_DIM: ${{ secrets.OPENAI_EMBED_DIM || '512' }}
         run: |
