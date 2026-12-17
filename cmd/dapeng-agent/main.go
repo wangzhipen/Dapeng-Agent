@@ -1,7 +1,10 @@
 // dapeng-agent 是企业内部 AI 智能体平台的入口。
 //
 //	dapeng-agent serve                          启动 Web 服务（默认）
-//	dapeng-agent ingest <目录>                   把目录下的 .md/.txt 导入知识库
+//	dapeng-agent ingest [-workspace id] <目录>   把目录下的 .md/.txt 导入知识库
+//	dapeng-agent user create <邮箱> [-name 名字] [-super] [-workspace id -role member]
+//	dapeng-agent user reset-password <邮箱>      忘记密码时重置（生成临时密码，登录后必须修改）
+//	dapeng-agent user list
 //	dapeng-agent eval [-set default] [-versions v1,v2] [-min-pass 0.8] [-out report.md]
 //	dapeng-agent retrieval [-set default] [-k 3]  对比三种检索策略
 //	dapeng-agent workflow <id> key=value ...    运行一个工作流
@@ -9,6 +12,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -23,6 +27,8 @@ import (
 	"time"
 
 	"github.com/wangzhipen/Dapeng-Agent/internal/app"
+	"github.com/wangzhipen/Dapeng-Agent/internal/audit"
+	"github.com/wangzhipen/Dapeng-Agent/internal/auth"
 	"github.com/wangzhipen/Dapeng-Agent/internal/eval"
 	"github.com/wangzhipen/Dapeng-Agent/internal/server"
 	"github.com/wangzhipen/Dapeng-Agent/web"
@@ -49,8 +55,10 @@ func main() {
 		err = runRetrieval(ctx, args)
 	case "workflow":
 		err = runWorkflow(ctx, args)
+	case "user":
+		err = runUser(ctx, args)
 	case "help", "-h", "--help":
-		fmt.Println("用法: dapeng-agent [serve|ingest <目录>|eval|retrieval|workflow <id> k=v...]")
+		fmt.Println("用法: dapeng-agent [serve|ingest [-workspace id] <目录>|eval|retrieval|workflow [-workspace id] <id> k=v...|user create|reset-password|list]")
 	default:
 		err = fmt.Errorf("未知命令 %q", cmd)
 	}
@@ -67,12 +75,13 @@ func serve(ctx context.Context) error {
 		return err
 	}
 	defer a.Close()
-	if err := a.SeedKnowledge(ctx); err != nil {
-		slog.Warn("导入示例知识库失败", "err", err)
+	if cfg.SeedSamples {
+		if err := a.SeedKnowledge(ctx); err != nil {
+			slog.Warn("导入示例知识库失败", "err", err)
+		}
 	}
-	host, _, _ := net.SplitHostPort(cfg.Addr)
-	if cfg.AuthToken == "" && host != "127.0.0.1" && host != "localhost" {
-		slog.Warn("服务监听在非本机地址且未设置 AUTH_TOKEN，任何能访问端口的人都可以使用，请在生产环境设置 AUTH_TOKEN")
+	if !cfg.SecureCookie && strings.HasPrefix(cfg.PublicURL, "https://") {
+		slog.Warn("PUBLIC_URL 是 https，建议设置 COOKIE_SECURE=true，让登录 Cookie 只走 HTTPS")
 	}
 	a.Scheduler.Start(ctx)
 	srv := &http.Server{Addr: cfg.Addr, Handler: (&server.Server{App: a, Static: web.Dist()}).Handler(), ReadHeaderTimeout: 10 * time.Second}
@@ -125,22 +134,30 @@ func offline(ctx context.Context) (*app.App, func(), error) {
 }
 
 func ingest(ctx context.Context, args []string) error {
-	if len(args) != 1 {
-		return errors.New("用法: dapeng-agent ingest <目录>")
+	fs := flag.NewFlagSet("ingest", flag.ExitOnError)
+	ws := fs.String("workspace", auth.DefaultWorkspace, "导入到哪个工作空间")
+	fs.Parse(args)
+	if fs.NArg() != 1 {
+		return errors.New("用法: dapeng-agent ingest [-workspace id] <目录>")
 	}
 	a, done, err := offline(ctx)
 	if err != nil {
 		return err
 	}
 	defer done()
-	docs, err := a.KB.IngestDir(ctx, args[0])
+	rt, err := a.Runtime(ctx, *ws)
+	if err != nil {
+		return err
+	}
+	docs, err := rt.KB.IngestDir(ctx, fs.Arg(0))
 	if err != nil {
 		return err
 	}
 	for _, d := range docs {
 		fmt.Printf("%-40s %3d 块  %s\n", d.Source, d.Chunks, d.Title)
 	}
-	fmt.Println("知识库:", a.KB.Info())
+	fmt.Println("知识库:", rt.KB.Info())
+	a.Audit.Write(ctx, audit.Entry{Workspace: *ws, ActorID: "cli", Actor: "命令行", Action: "kb.import_dir", Target: fs.Arg(0), Detail: fmt.Sprintf("%d 篇文档", len(docs))})
 	return nil
 }
 
@@ -227,14 +244,22 @@ func runRetrieval(ctx context.Context, args []string) error {
 }
 
 func runWorkflow(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("workflow", flag.ExitOnError)
+	ws := fs.String("workspace", auth.DefaultWorkspace, "在哪个工作空间运行")
+	fs.Parse(args)
+	args = fs.Args()
 	if len(args) < 1 {
-		return errors.New("用法: dapeng-agent workflow <id> key=value ...")
+		return errors.New("用法: dapeng-agent workflow [-workspace id] <id> key=value ...")
 	}
 	a, done, err := offline(ctx)
 	if err != nil {
 		return err
 	}
 	defer done()
+	rt, err := a.Runtime(ctx, *ws)
+	if err != nil {
+		return err
+	}
 	inputs := map[string]string{}
 	for _, kv := range args[1:] {
 		k, v, ok := strings.Cut(kv, "=")
@@ -243,7 +268,7 @@ func runWorkflow(ctx context.Context, args []string) error {
 		}
 		inputs[k] = v
 	}
-	run, err := a.Workflows.Start(ctx, args[0], inputs, "manual")
+	run, err := rt.Workflows.Start(ctx, args[0], inputs, "cli")
 	if err != nil {
 		return err
 	}
@@ -264,4 +289,104 @@ func runWorkflow(ctx context.Context, args []string) error {
 		fmt.Fprintln(os.Stderr, "\n工作流在等待审批："+run.Approval+"\n请在 Web 界面的「工作流」页审批。")
 	}
 	return nil
+}
+
+// runUser 是账号运维命令：直接操作数据库，不经过 Web 接口（用于忘记管理员密码等情况）。
+func runUser(ctx context.Context, args []string) error {
+	usage := errors.New("用法: dapeng-agent user create <邮箱> [-name 名字] [-super] [-workspace id] [-role admin|member|viewer]\n      dapeng-agent user reset-password <邮箱>\n      dapeng-agent user list")
+	if len(args) < 1 {
+		return usage
+	}
+	sub, args := args[0], args[1:]
+	a, err := app.New(ctx, app.FromEnv())
+	if err != nil {
+		return err
+	}
+	defer a.Close()
+	cli := audit.Entry{ActorID: "cli", Actor: "命令行"}
+	switch sub {
+	case "list":
+		for _, u := range a.Auth.Users() {
+			flags := ""
+			if u.SuperAdmin {
+				flags += " 平台管理员"
+			}
+			if u.Disabled {
+				flags += " 已停用"
+			}
+			fmt.Printf("%-32s %-12s%s\n", u.Email, u.Name, flags)
+		}
+		return nil
+	case "create":
+		fs := flag.NewFlagSet("user create", flag.ExitOnError)
+		name := fs.String("name", "", "显示名")
+		super := fs.Bool("super", false, "设为平台管理员")
+		ws := fs.String("workspace", "", "同时加入这个工作空间")
+		role := fs.String("role", "member", "在空间里的角色")
+		email, rest := firstArg(args)
+		fs.Parse(rest)
+		if email == "" {
+			return usage
+		}
+		pw := randomPassword()
+		u, err := a.Auth.CreateUser(ctx, email, *name, pw, *super)
+		if err != nil {
+			return err
+		}
+		if err := a.Auth.RequirePasswordChange(ctx, u.ID); err != nil {
+			return err
+		}
+		if *ws != "" {
+			if err := a.Auth.SetMember(ctx, *ws, u.ID, auth.Role(*role)); err != nil {
+				return err
+			}
+		}
+		cli.Action, cli.Target = "user.create", u.Email
+		a.Audit.Write(ctx, cli)
+		fmt.Printf("已创建 %s，临时密码：%s\n首次登录后需要修改密码。\n", u.Email, pw)
+		return nil
+	case "reset-password":
+		email, _ := firstArg(args)
+		u, ok := a.Auth.UserByEmail(email)
+		if !ok {
+			return fmt.Errorf("没有邮箱为 %q 的账号", email)
+		}
+		pw := randomPassword()
+		if _, err := a.Auth.UpdateUser(ctx, u.ID, auth.UserPatch{Password: &pw}); err != nil {
+			return err
+		}
+		cli.Action, cli.Target = "user.reset_password", u.Email
+		a.Audit.Write(ctx, cli)
+		fmt.Printf("已重置 %s 的密码，临时密码：%s\n该账号原有的登录已全部失效，登录后需要修改密码。\n", u.Email, pw)
+		if u.Disabled {
+			fmt.Println("注意：这个账号目前是停用状态，需要平台管理员在「用户管理」里启用后才能登录。")
+		}
+		return nil
+	}
+	return usage
+}
+
+func firstArg(args []string) (string, []string) {
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		return "", args
+	}
+	return args[0], args[1:]
+}
+
+func randomPassword() string {
+	const letters = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ"
+	const digits = "23456789"
+	b := make([]byte, 14)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	out := make([]byte, len(b))
+	for i, x := range b {
+		if i%4 == 3 {
+			out[i] = digits[int(x)%len(digits)]
+		} else {
+			out[i] = letters[int(x)%len(letters)]
+		}
+	}
+	return string(out)
 }

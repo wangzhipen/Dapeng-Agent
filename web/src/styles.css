@@ -50,7 +50,7 @@ button.link.danger { color: var(--bad); }
 .col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 
 .layout { display: flex; min-height: 100vh; }
-.sidebar { width: 230px; flex-shrink: 0; background: #111827; color: #e5e7eb; padding: 18px 12px; display: flex; flex-direction: column; gap: 18px; position: sticky; top: 0; height: 100vh; }
+.sidebar { width: 230px; flex-shrink: 0; background: #111827; color: #e5e7eb; padding: 18px 12px; display: flex; flex-direction: column; gap: 14px; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
 .brand { display: flex; gap: 10px; align-items: center; padding: 0 6px; }
 .logo { width: 36px; height: 36px; border-radius: 10px; background: linear-gradient(135deg, #3b82f6, #8b5cf6); display: grid; place-items: center; font-weight: 700; color: #fff; }
 .brand-name { font-weight: 700; }
@@ -169,3 +169,19 @@ table.compare td:not(:first-child), table.compare th:not(:first-child) { text-al
   .list { width: 100%; }
   .chat-page { height: auto; min-height: 80vh; }
 }
+
+/* 登录、空间切换、账号 */
+.auth-page { min-height: 100vh; display: grid; place-items: center; background: #f3f4f6; padding: 24px; }
+.auth-card { width: 100%; max-width: 380px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 24px; display: flex; flex-direction: column; gap: 12px; }
+.auth-card .brand-sub { color: var(--muted, #6b7280); }
+.auth-card button.primary { width: 100%; padding: 9px; }
+.ws-switch { display: flex; flex-direction: column; gap: 4px; padding: 0 6px; }
+.ws-switch small { color: #9ca3af; font-size: 11px; }
+.ws-switch select { background: #1f2937; color: #e5e7eb; border: 1px solid #374151; border-radius: 8px; padding: 6px 8px; }
+.user-box { border-top: 1px solid #1f2937; padding: 10px 6px 0; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.user-box a { color: #e5e7eb; text-decoration: none; display: flex; flex-direction: column; min-width: 0; }
+.user-box a small { color: #6b7280; font-size: 11px; }
+.user-box a.active b, .user-box a:hover b { color: #fff; text-decoration: underline; }
+.user-box button.link { color: #9ca3af; }
+code.secret { display: block; word-break: break-all; padding: 8px; margin: 6px 0; background: #111827; color: #fde68a; border-radius: 6px; }
+td.actions { white-space: nowrap; }

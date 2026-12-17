@@ -1,50 +1,70 @@
-// 与 Go 后端通信。设置了 AUTH_TOKEN 时，令牌保存在浏览器本地。
-const TOKEN_KEY = 'dapeng-token'
+// 与 Go 后端通信。浏览器用登录后的 HttpOnly Cookie 认证；当前工作空间放在 X-Workspace 头里。
+const WS_KEY = 'dapeng-workspace'
 
-export function getToken(): string {
-  return localStorage.getItem(TOKEN_KEY) ?? ''
+export function getWorkspace(): string {
+  return localStorage.getItem(WS_KEY) ?? ''
 }
-export function setToken(t: string) {
-  localStorage.setItem(TOKEN_KEY, t)
+export function setWorkspace(id: string) {
+  localStorage.setItem(WS_KEY, id)
 }
 
 export class ApiError extends Error {
   status: number
-  constructor(status: number, message: string) {
+  code?: string
+  constructor(status: number, message: string, code?: string) {
     super(message)
     this.status = status
+    this.code = code
   }
 }
 
 function headers(json = true): HeadersInit {
-  const h: Record<string, string> = {}
+  // X-Dapeng-Client：服务端用它防止跨站请求伪造，所有请求都带上
+  const h: Record<string, string> = { 'X-Dapeng-Client': 'web' }
   if (json) h['Content-Type'] = 'application/json'
-  const t = getToken()
-  if (t) h['Authorization'] = 'Bearer ' + t
+  const ws = getWorkspace()
+  if (ws) h['X-Workspace'] = ws
   return h
 }
 
 async function handle<T>(res: Response): Promise<T> {
   if (!res.ok) {
     let msg = res.statusText
+    let code: string | undefined
     try {
-      msg = (await res.json()).error ?? msg
+      const body = await res.json()
+      msg = body.error ?? msg
+      code = body.code
     } catch {
       /* 非 JSON 错误 */
     }
     if (res.status === 401) window.dispatchEvent(new Event('dapeng-unauthorized'))
-    throw new ApiError(res.status, msg)
+    if (code === 'must_change_password') window.dispatchEvent(new Event('dapeng-must-change-password'))
+    if (res.status >= 500) msg = msg || '服务器出错了，请稍后再试'
+    throw new ApiError(res.status, msg, code)
   }
   return res.json() as Promise<T>
 }
 
+function send<T>(method: string, path: string, body?: unknown): Promise<T> {
+  return fetch(path, {
+    method,
+    headers: headers(body !== undefined),
+    body: body === undefined ? undefined : JSON.stringify(body),
+  }).then((r) => handle<T>(r), networkError)
+}
+
+function networkError(): never {
+  throw new ApiError(0, '连不上服务器，请检查网络或服务是否在运行')
+}
+
 export const api = {
-  get: <T>(path: string) => fetch(path, { headers: headers(false) }).then((r) => handle<T>(r)),
-  post: <T>(path: string, body: unknown) =>
-    fetch(path, { method: 'POST', headers: headers(), body: JSON.stringify(body) }).then((r) => handle<T>(r)),
-  del: <T>(path: string) => fetch(path, { method: 'DELETE', headers: headers(false) }).then((r) => handle<T>(r)),
+  get: <T>(path: string) => send<T>('GET', path),
+  post: <T>(path: string, body: unknown = {}) => send<T>('POST', path, body),
+  patch: <T>(path: string, body: unknown) => send<T>('PATCH', path, body),
+  del: <T>(path: string) => send<T>('DELETE', path),
   upload: <T>(path: string, form: FormData) =>
-    fetch(path, { method: 'POST', headers: headers(false), body: form }).then((r) => handle<T>(r)),
+    fetch(path, { method: 'POST', headers: headers(false), body: form }).then((r) => handle<T>(r), networkError),
 }
 
 // 读取 SSE 流（POST 请求不能用 EventSource，所以手动解析）
@@ -88,6 +108,70 @@ export interface Info {
   agents: number
   workflows: number
   timezone: string
+  workspace: string
+  role: Role
+  storage: string
+}
+
+// ---- 账号与权限 ----
+export type Role = 'viewer' | 'member' | 'admin'
+export const roleName: Record<Role, string> = { viewer: '只读', member: '成员', admin: '管理员' }
+const roleRank: Record<Role, number> = { viewer: 1, member: 2, admin: 3 }
+export const atLeast = (r: Role | undefined, min: Role) => !!r && roleRank[r] >= roleRank[min]
+
+export interface User {
+  id: string
+  email: string
+  name: string
+  superAdmin: boolean
+  disabled: boolean
+  mustChangePassword: boolean
+  createdAt: string
+  lastLoginAt?: string
+}
+export interface Workspace {
+  id: string
+  name: string
+  description?: string
+  createdAt: string
+}
+export interface MyWorkspace extends Workspace {
+  role: Role
+}
+export interface Me {
+  user: User
+  via: string
+  workspaces: MyWorkspace[]
+  defaultWorkspace: string
+}
+export interface MemberInfo extends User {
+  role: Role
+  addedAt: string
+}
+export interface AdminUser extends User {
+  workspaces?: MyWorkspace[]
+}
+export interface AdminWorkspace extends Workspace {
+  members: number
+}
+export interface APIKey {
+  id: string
+  name: string
+  prefix: string
+  createdAt: string
+  lastUsedAt?: string
+}
+export interface AuditEntry {
+  id: string
+  time: string
+  workspace: string
+  actorId: string
+  actor: string
+  action: string
+  target?: string
+  detail?: string
+  result: 'ok' | 'failed' | 'denied'
+  ip?: string
 }
 export interface Profile {
   id: string

@@ -101,7 +101,9 @@ go run ./cmd/dapeng-agent serve
 # 打开 http://127.0.0.1:8080
 ```
 
-第一次启动会自动把 `knowledge/` 下的示例文档导入知识库。可以直接试：
+第一次启动会创建管理员账号 `admin@dapeng.local`，并在启动日志里打印一次随机初始密码（日志里搜“初始密码”），登录后需要先改密码。也可以提前设置 `ADMIN_EMAIL` / `ADMIN_PASSWORD` 指定管理员账号。
+
+第一次启动还会把 `knowledge/` 下的示例文档导入知识库。可以直接试：
 
 - 企业服务台：「出差去上海住酒店一晚最多能报多少？」→ 检索制度并带引用回答
 - 企业服务台：「帮我创建工单：打印机卡纸」→ 弹出确认卡片，确认后写入工单系统
@@ -111,10 +113,13 @@ go run ./cmd/dapeng-agent serve
 ### 方式二：Docker（带 PostgreSQL + pgvector）
 
 ```bash
-cp .env.example .env   # 按需填写模型配置
+cp .env.example .env   # 按需填写模型配置，建议填 ADMIN_EMAIL / ADMIN_PASSWORD
 docker compose up -d --build
+docker compose logs app | grep 初始密码   # 没设 ADMIN_PASSWORD 时，从这里拿管理员初始密码
 # 打开 http://localhost:8080
 ```
+
+使用 PostgreSQL 时，账号、工作空间、知识库、提示词版本、运行记录、工作流记录和审计日志全部存在数据库里，应用容器本身不保存状态。
 
 ### 接入真实大模型
 
@@ -157,7 +162,31 @@ go run ./cmd/dapeng-agent eval -versions v1,v2,v3         # 提示词版本对�
 go run ./cmd/dapeng-agent eval -set colloquial            # 口语化问法评测集
 go run ./cmd/dapeng-agent retrieval -k 3                  # 检索策略对比
 go run ./cmd/dapeng-agent workflow ticket-triage ticket_id=T-1001
+go run ./cmd/dapeng-agent ingest -workspace ws_xxx ./docs # 导入到指定工作空间
+go run ./cmd/dapeng-agent user list                       # 列出账号
+go run ./cmd/dapeng-agent user create li@corp.com -workspace default -role member   # 建账号（打印临时密码）
+go run ./cmd/dapeng-agent user reset-password admin@dapeng.local                    # 忘记管理员密码时重置
 ```
+
+使用本地文件存储（没配 `DATABASE_URL`）时，`user` 命令请在服务停止时执行，避免和运行中的服务同时写文件。
+
+### 账号、角色与工作空间
+
+- **登录**：邮箱 + 密码，浏览器用 HttpOnly Cookie 保持登录（默认 7 天）。同一邮箱和 IP 连续输错 5 次锁定 15 分钟。管理员代建的账号和重置过的密码，首次登录必须先改密码。
+- **工作空间**：每个空间有独立的知识库、提示词生效版本、对话和工作流运行记录、审计日志，互相看不到。一个人可以在多个空间里，页面左上角切换。
+- **角色**（每个空间单独设置）：
+
+| 角色 | 能做什么 |
+|---|---|
+| 只读 | 对话、检索、查看知识库/提示词/工作流/运行记录/指标、给回答点赞点踩 |
+| 成员 | 以上全部，加上：维护知识库、运行工作流和审批、确认智能体的写操作、运行评测 |
+| 管理员 | 以上全部，加上：管理成员和角色、新增和发布提示词版本、查看本空间审计日志 |
+| 平台管理员 | 管理所有账号和空间，在所有空间里都是管理员，查看平台级审计日志 |
+
+- **审计日志**：登录、账号和成员变更、知识库增删、提示词发布、工作流运行和审批、写操作确认都会记录操作人、时间、对象、结果和 IP。
+- **API Key**：在「账号设置」里创建，给脚本和其他系统用，权限和本人账号相同；请求头 `Authorization: Bearer dpk_...`，用 `X-Workspace: <空间ID>` 指定空间。只保存哈希，明文只显示一次。
+- **系统令牌**：环境变量 `AUTH_TOKEN`（可选）用于 CI 和运维脚本，拥有平台管理员权限，不需要时留空。
+- **Webhook**：`POST /api/hooks/<工作流ID>?workspace=<空间ID>`，用独立的 `HOOK_TOKEN`（请求头 `X-Hook-Token`），不填空间时在默认空间运行。
 
 ## 核心设计
 
@@ -243,7 +272,10 @@ internal/
   eval/               评测与打分
   trace/              链路追踪与指标
   bizmock/            内置模拟业务系统（工单、订单、员工、运维面板）
-  server/             HTTP API 与 SSE
+  server/             HTTP API、SSE、登录与权限检查
+  auth/               账号、会话、API Key、工作空间与角色
+  audit/              审计日志
+  store/              应用数据存储（PostgreSQL 或本地文件）
   app/                配置与组装
 web/                  React + Vite 前端
 agents.yaml           智能体定义
@@ -260,7 +292,10 @@ docs/                 评测报告、提效方案、完成情况
 - 密钥只从环境变量读取，仓库里没有任何密钥或真实服务器地址；`.env` 已加入 `.gitignore`。
 - 写操作和高危操作必须确认；SQL 连接器只允许 `SELECT`/`WITH`，在只读事务中执行，带超时和行数上限。
 - HTTP 连接器只发送声明过的参数，路径参数做转义，不能拼出别的接口。
-- 设置 `AUTH_TOKEN` 后所有 API 需要令牌；Webhook 使用独立的 `HOOK_TOKEN`。
+- 除健康检查 `/healthz` 和登录接口外，所有 API 都需要登录（Cookie）或 API Key；权限按空间角色逐个接口检查，越权返回 403。
+- 密码用 bcrypt 保存；登录令牌和 API Key 在库里只存 SHA-256 哈希。停用账号或重置密码后，该账号已有的登录立即失效。
+- 用 Cookie 登录时，修改类请求必须带 `X-Dapeng-Client` 请求头，Cookie 设为 `SameSite=Lax`，防止跨站请求伪造；部署在 HTTPS 后面时设 `COOKIE_SECURE=true`。
+- Webhook 使用独立的 `HOOK_TOKEN`。
 - 检索内容和工具结果都按数据处理，不作为指令执行。
 
 ## 开发

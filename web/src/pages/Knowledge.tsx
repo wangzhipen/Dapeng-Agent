@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
-import { api, fmtTime, type Doc, type Hit } from '../api'
+import { api, atLeast, fmtTime, type Doc, type Hit } from '../api'
+import { useSession } from '../session'
 
 export default function KnowledgePage() {
+  const canEdit = atLeast(useSession().role, 'member')
   const [docs, setDocs] = useState<Doc[]>([])
   const [query, setQuery] = useState('VPN 密码输错几次会锁定？')
   const [mode, setMode] = useState('hybrid')
@@ -17,9 +19,13 @@ export default function KnowledgePage() {
   }, [])
 
   const search = async () => {
-    const r = await api.post<{ hits: Hit[]; durationMs: number }>('/api/kb/search', { query, topK: 5, mode })
-    setHits(r.hits ?? [])
-    setTook(r.durationMs)
+    try {
+      const r = await api.post<{ hits: Hit[]; durationMs: number }>('/api/kb/search', { query, topK: 5, mode })
+      setHits(r.hits ?? [])
+      setTook(r.durationMs)
+    } catch (e) {
+      setMsg((e as Error).message)
+    }
   }
 
   const addText = async () => {
@@ -52,8 +58,12 @@ export default function KnowledgePage() {
 
   const remove = async (d: Doc) => {
     if (!confirm(`删除《${d.title}》？`)) return
-    await api.del(`/api/kb/docs/${d.id}`)
-    load()
+    try {
+      await api.del(`/api/kb/docs/${d.id}`)
+      load()
+    } catch (e) {
+      setMsg((e as Error).message)
+    }
   }
 
   return (
@@ -76,6 +86,7 @@ export default function KnowledgePage() {
           </select>
           <button className="primary" onClick={search}>检索</button>
         </div>
+        {msg && !canEdit && <div className="error">{msg}</div>}
         {hits && <p className="muted small">耗时 {took} ms</p>}
         {hits && (
           <table>
@@ -99,8 +110,8 @@ export default function KnowledgePage() {
         )}
       </section>
 
-      <div className="grid2">
-        <section className="card">
+      <div className={canEdit ? 'grid2' : ''}>
+        {canEdit && <section className="card">
           <h3>导入文档</h3>
           <label className="file">
             上传 .md / .txt 文件
@@ -113,7 +124,7 @@ export default function KnowledgePage() {
             {msg && <span className="muted">{msg}</span>}
             <button className="primary" onClick={addText}>导入</button>
           </div>
-        </section>
+        </section>}
 
         <section className="card">
           <h3>文档列表（{docs.length}）</h3>
@@ -128,7 +139,7 @@ export default function KnowledgePage() {
                   <td><small>{d.source}</small></td>
                   <td>{d.chunks}</td>
                   <td><small>{fmtTime(d.createdAt)}</small></td>
-                  <td><button className="link danger" onClick={() => remove(d)}>删除</button></td>
+                  <td>{canEdit && <button className="link danger" onClick={() => remove(d)}>删除</button>}</td>
                 </tr>
               ))}
             </tbody>

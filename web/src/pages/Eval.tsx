@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { api, pct, type EvalCase, type EvalSummary, type PromptTemplate, type RetrievalResult } from '../api'
+import { api, atLeast, pct, type EvalCase, type EvalSummary, type PromptTemplate, type RetrievalResult } from '../api'
+import { useSession } from '../session'
 
 const CHECK: Record<string, string> = {
   tool: '工具选择',
@@ -11,6 +12,7 @@ const CHECK: Record<string, string> = {
 }
 
 export default function EvalPage() {
+  const canRun = atLeast(useSession().role, 'member')
   const [cases, setCases] = useState<EvalCase[]>([])
   const [versions, setVersions] = useState<string[]>([])
   const [picked, setPicked] = useState<string[]>([])
@@ -65,7 +67,7 @@ export default function EvalPage() {
               {v}
             </label>
           ))}
-          <button className="primary" onClick={run} disabled={busy || picked.length === 0}>{busy ? '评测中…' : '开始评测'}</button>
+          <button className="primary" onClick={run} disabled={busy || picked.length === 0 || !canRun}>{busy ? '评测中…' : '开始评测'}</button>
         </div>
         {err && <p className="error">{err}</p>}
         {sums && (
@@ -121,7 +123,7 @@ export default function EvalPage() {
       <section className="card">
         <div className="row between">
           <h3>检索策略对比</h3>
-          <button onClick={runRetrieval}>运行（Recall@3 / MRR）</button>
+          <button onClick={runRetrieval} disabled={!canRun}>运行（Recall@3 / MRR）</button>
         </div>
         {ret && (
           <table>

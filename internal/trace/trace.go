@@ -3,13 +3,13 @@
 package trace
 
 import (
-	"bufio"
-	"encoding/json"
+	"context"
 	"os"
-	"path/filepath"
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/wangzhipen/Dapeng-Agent/internal/store"
 )
 
 // Step 是运行中的一步。
@@ -45,47 +45,29 @@ type Record struct {
 	StartedAt     time.Time `json:"startedAt"`
 }
 
-// Store 在内存中保存最近的运行记录，并追加写入 JSONL 文件。
+// Store 在内存中保存最近的运行记录，并写入持久化层（PostgreSQL 或本地文件）。
 type Store struct {
 	mu      sync.RWMutex
-	path    string
+	col     *store.Collection
 	limit   int
 	records []Record
 	index   map[string]int
 }
 
-// NewStore 创建存储，启动时加载文件里最近的记录。
-func NewStore(path string, limit int) (*Store, error) {
+// NewStore 创建存储，启动时加载最近的 limit 条记录；col 为 nil 时只保存在内存里。
+func NewStore(col *store.Collection, limit int) (*Store, error) {
 	if limit <= 0 {
 		limit = 2000
 	}
-	s := &Store{path: path, limit: limit, index: map[string]int{}}
-	if path == "" {
-		return s, nil
-	}
-	f, err := os.Open(path)
-	if os.IsNotExist(err) {
-		return s, nil
-	}
+	s := &Store{col: col, limit: limit, index: map[string]int{}}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	recs, err := store.Load[Record](ctx, col, limit)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64*1024), 8<<20)
-	latest := map[string]Record{}
-	var order []string
-	for sc.Scan() {
-		var r Record
-		if json.Unmarshal(sc.Bytes(), &r) == nil && r.ID != "" {
-			if _, seen := latest[r.ID]; !seen {
-				order = append(order, r.ID)
-			}
-			latest[r.ID] = r // 同一 ID 以最后一条为准（例如追加了反馈）
-		}
-	}
-	for _, id := range order {
-		s.appendLocked(latest[id])
+	for i := len(recs) - 1; i >= 0; i-- { // 存储里是新的在前，内存里按时间正序
+		s.appendLocked(recs[i])
 	}
 	return s, nil
 }
@@ -110,20 +92,9 @@ func (s *Store) Save(r Record) error {
 	s.mu.Lock()
 	s.appendLocked(r)
 	s.mu.Unlock()
-	if s.path == "" {
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
-		return err
-	}
-	f, err := os.OpenFile(s.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	b, _ := json.Marshal(r)
-	_, err = f.Write(append(b, '\n'))
-	return err
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return s.col.Put(ctx, r.ID, r)
 }
 
 // Get 返回一条记录。

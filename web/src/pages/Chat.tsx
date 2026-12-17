@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, stream, type AgentEvent, type Hit, type Profile, type PromptTemplate, type ToolInfo } from '../api'
+import { api, atLeast, stream, type AgentEvent, type Hit, type Profile, type PromptTemplate, type ToolInfo } from '../api'
+import { useSession } from '../session'
 
 interface ToolStep {
   id: string
@@ -31,6 +32,7 @@ interface Msg {
 const RISK: Record<string, string> = { read: '只读', write: '写操作', danger: '高危' }
 
 export default function ChatPage() {
+  const canConfirm = atLeast(useSession().role, 'member')
   const [agents, setAgents] = useState<Profile[]>([])
   const [agent, setAgent] = useState('')
   const [tools, setTools] = useState<ToolInfo[]>([])
@@ -194,8 +196,9 @@ export default function ChatPage() {
                   <div className="confirm-title">需要你确认：{m.pending.summary}</div>
                   <pre>{JSON.stringify(m.pending.args, null, 2)}</pre>
                   <div className="row end">
-                    <button onClick={() => confirm(m, false)} disabled={busy}>拒绝</button>
-                    <button className="primary" onClick={() => confirm(m, true)} disabled={busy}>确认执行</button>
+                    <button onClick={() => confirm(m, false)} disabled={busy || !canConfirm}>拒绝</button>
+                    <button className="primary" onClick={() => confirm(m, true)} disabled={busy || !canConfirm}>确认执行</button>
+                    {!canConfirm && <span className="muted small">只读成员不能确认写操作，请让成员或管理员处理</span>}
                   </div>
                 </div>
               )}

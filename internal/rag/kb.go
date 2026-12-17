@@ -44,6 +44,9 @@ type SearchOptions struct {
 
 // KB 是知识库：组合向量存储、Embedding 模型和内存 BM25 索引。
 type KB struct {
+	// Namespace 是所属工作空间，参与生成文档 ID，保证不同空间导入同一来源时互不覆盖。
+	Namespace string
+
 	store    Store
 	embedder llm.Embedder
 	chunkOpt ChunkOptions
@@ -111,6 +114,9 @@ func (kb *KB) Ingest(ctx context.Context, title, source, text string, tags []str
 	sum := sha256.Sum256([]byte(title + "\x00" + text))
 	hash := hex.EncodeToString(sum[:])
 	id := DocID(source)
+	if kb.Namespace != "" {
+		id = DocID(kb.Namespace + "\x00" + source)
+	}
 	kb.mu.RLock()
 	old, exists := kb.docs[id]
 	kb.mu.RUnlock()
@@ -164,8 +170,22 @@ func (kb *KB) IngestDir(ctx context.Context, dir string) ([]Document, error) {
 	return out, err
 }
 
+// ErrDocNotFound 表示文档不存在（或不属于当前工作空间）。
+var ErrDocNotFound = errors.New("文档不存在")
+
+// Doc 返回一篇文档。
+func (kb *KB) Doc(id string) (Document, bool) {
+	kb.mu.RLock()
+	defer kb.mu.RUnlock()
+	d, ok := kb.docs[id]
+	return d, ok
+}
+
 // Delete 删除文档。
 func (kb *KB) Delete(ctx context.Context, docID string) error {
+	if _, ok := kb.Doc(docID); !ok {
+		return ErrDocNotFound
+	}
 	if err := kb.store.Delete(ctx, docID); err != nil {
 		return err
 	}
