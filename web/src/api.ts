@@ -666,3 +666,46 @@ export function fmtBytes(n: number): string {
   if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`
   return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`
 }
+
+// 对话记录（每个人在每个空间里各自保存）
+export interface Conversation {
+  id: string
+  title: string
+  agent: string
+  pinned?: boolean
+  createdAt: string
+  updatedAt: string
+  count: number
+  preview?: string
+  messages?: unknown[]
+}
+
+// 下载需要登录态的文件（导出报告、对话等）。
+export async function download(path: string, fallbackName: string) {
+  const res = await fetch(path, { headers: headers(false) })
+  if (!res.ok) await handle(res)
+  const disp = res.headers.get('Content-Disposition') ?? ''
+  const m = /filename\*=UTF-8''([^;]+)/.exec(disp)
+  const name = m ? decodeURIComponent(m[1]) : fallbackName
+  const url = URL.createObjectURL(await res.blob())
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+// 相对时间：刚刚 / 5 分钟前 / 今天 14:20 / 12-03
+export function relTime(s: string): string {
+  const d = new Date(s)
+  const diff = (Date.now() - d.getTime()) / 1000
+  if (diff < 60) return '刚刚'
+  if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`
+  const today = new Date()
+  const hm = d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+  if (d.toDateString() === today.toDateString()) return `今天 ${hm}`
+  const y = new Date(today.getTime() - 86400_000)
+  if (d.toDateString() === y.toDateString()) return `昨天 ${hm}`
+  const md = `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  return d.getFullYear() === today.getFullYear() ? md : `${d.getFullYear()}-${md}`
+}

@@ -128,6 +128,12 @@ func (s *Server) Handler() http.Handler {
 	ws("GET /api/tools", v, func(w http.ResponseWriter, r *http.Request, c *call) { writeJSON(w, 200, c.RT.Tools.List()) })
 	ws("POST /api/tools/{name}/call", v, s.callTool)
 	ws("POST /api/chat", v, s.chat)
+	ws("GET /api/conversations", v, s.listConversations)
+	ws("POST /api/conversations", v, s.createConversation)
+	ws("GET /api/conversations/{id}", v, s.getConversation)
+	ws("PUT /api/conversations/{id}", v, s.updateConversation)
+	ws("DELETE /api/conversations/{id}", v, s.deleteConversation)
+	ws("GET /api/conversations/{id}/export", v, s.exportConversation)
 	ws("POST /api/runs/{id}/confirm", m, s.confirm)
 	ws("POST /api/runs/{id}/feedback", v, s.feedback)
 

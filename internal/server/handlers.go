@@ -11,10 +11,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/wangzhipen/Dapeng-Agent/internal/agent"
 	"github.com/wangzhipen/Dapeng-Agent/internal/audit"
 	"github.com/wangzhipen/Dapeng-Agent/internal/auth"
+	"github.com/wangzhipen/Dapeng-Agent/internal/docparse"
 	"github.com/wangzhipen/Dapeng-Agent/internal/eval"
 	"github.com/wangzhipen/Dapeng-Agent/internal/llm"
 	"github.com/wangzhipen/Dapeng-Agent/internal/prompt"
@@ -139,17 +141,16 @@ func (s *Server) kbAdd(w http.ResponseWriter, r *http.Request, c *call) {
 }
 
 func (s *Server) kbUpload(w http.ResponseWriter, r *http.Request, c *call) {
-	r.Body = http.MaxBytesReader(w, r.Body, 5<<20)
+	r.Body = http.MaxBytesReader(w, r.Body, docparse.MaxSize+1<<20)
 	file, header, err := r.FormFile("file")
 	if err != nil {
-		writeErr(w, 400, errors.New("请上传 .md 或 .txt 文件（不超过 5MB）"))
+		writeErr(w, 400, fmt.Errorf("请上传 %s 文件（不超过 %d MB）", strings.Join(docparse.Exts, " / "), docparse.MaxSize>>20))
 		return
 	}
 	defer file.Close()
 	name := path.Base(header.Filename)
-	ext := strings.ToLower(path.Ext(name))
-	if ext != ".md" && ext != ".txt" && ext != ".markdown" {
-		writeErr(w, 400, errors.New("目前支持 .md / .txt 文件"))
+	if !docparse.Supported(name) {
+		writeErr(w, 400, docparse.ErrUnsupported)
 		return
 	}
 	data, err := io.ReadAll(file)
@@ -157,8 +158,21 @@ func (s *Server) kbUpload(w http.ResponseWriter, r *http.Request, c *call) {
 		writeErr(w, 400, err)
 		return
 	}
-	doc, err := c.RT.KB.Ingest(r.Context(), r.FormValue("title"), "upload/"+name, string(data), nil)
-	c.audit(s, r, "kb.upload", name, fmt.Sprintf("%d 字节", len(data)), err)
+	parsed, err := docparse.Parse(r.Context(), name, data)
+	if err != nil {
+		c.audit(s, r, "kb.upload", name, fmt.Sprintf("%d 字节", len(data)), err)
+		writeErr(w, 400, err)
+		return
+	}
+	title := strings.TrimSpace(r.FormValue("title"))
+	if title == "" {
+		title = parsed.Title
+	}
+	if title == "" {
+		title = strings.TrimSuffix(name, path.Ext(name))
+	}
+	doc, err := c.RT.KB.Ingest(r.Context(), title, "upload/"+name, parsed.Text, nil)
+	c.audit(s, r, "kb.upload", name, fmt.Sprintf("%s，%d 字节，%d 字", parsed.Kind, len(data), utf8.RuneCountInString(parsed.Text)), err)
 	if err != nil {
 		writeErr(w, 400, err)
 		return

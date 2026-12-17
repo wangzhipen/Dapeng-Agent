@@ -1,7 +1,7 @@
 // dapeng-agent 是企业内部 AI 智能体平台的入口。
 //
 //	dapeng-agent serve                          启动 Web 服务（默认）
-//	dapeng-agent ingest [-workspace id] <目录>   把目录下的 .md/.txt 导入知识库
+//	dapeng-agent ingest [-workspace id] <目录>   把目录下的 Word / PDF / Markdown / TXT / HTML 导入知识库
 //	dapeng-agent user create <邮箱> [-name 名字] [-super] [-workspace id -role member]
 //	dapeng-agent user reset-password <邮箱>      忘记密码时重置（生成临时密码，登录后必须修改）
 //	dapeng-agent user list

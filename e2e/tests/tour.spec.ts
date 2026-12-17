@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { expect, test, type Locator } from '@playwright/test'
 import { login, open, REAL, shot, tab, watchErrors } from './helpers'
 
@@ -52,6 +53,24 @@ test('完整功能巡检', async ({ page }, info) => {
     await shot(page, info, '04-chat-tool-done')
   })
 
+  await test.step('对话记录：保存、搜索、刷新后还在、导出', async () => {
+    const items = page.locator('.conv-body li')
+    await expect.poll(() => items.count(), { message: '两个对话都应该出现在历史列表里' }).toBeGreaterThanOrEqual(2)
+    await page.getByPlaceholder('搜索标题或内容').fill('投影仪')
+    await expect(items).toHaveCount(1)
+    await items.first().locator('.conv-item').click()
+    await expect(page.locator('.msg.user').first()).toContainText('投影仪')
+    await page.getByPlaceholder('搜索标题或内容').fill('')
+    await page.reload()
+    await expect(page.locator('main h2').first()).toBeVisible()
+    await expect.poll(() => items.count(), { message: '刷新后对话记录应该还在' }).toBeGreaterThanOrEqual(2)
+    await shot(page, info, '05-chat-history')
+    await items.first().locator('summary').click()
+    const download = page.waitForEvent('download')
+    await items.first().getByRole('button', { name: '导出 Markdown' }).click()
+    expect((await download).suggestedFilename()).toMatch(/\.md$/)
+  })
+
   await test.step('知识库：导入、检索调试、切分预览、检索配置', async () => {
     await open(page, 'kb', '知识库（RAG）')
     const title = `验收用文档 ${Date.now()}`
@@ -60,6 +79,12 @@ test('完整功能巡检', async ({ page }, info) => {
     await page.getByRole('button', { name: '导入', exact: true }).click()
     await expect(page.getByRole('cell', { name: title, exact: true })).toBeVisible()
     await shot(page, info, '10-kb-docs')
+
+    // 上传 Word 和 PDF（仓库里的样例文件），两个都要解析成功
+    const testdata = path.resolve(__dirname, '../../internal/docparse/testdata')
+    await page.locator('input[type=file]').setInputFiles([path.join(testdata, 'policy.docx'), path.join(testdata, 'policy.pdf')])
+    await expect(page.locator('.upload-list li.ok')).toHaveCount(2, { timeout: REAL ? 5 * 60_000 : 60_000 })
+    await shot(page, info, '10b-kb-upload')
 
     await tab(page, '检索调试')
     await page.getByPlaceholder('输入一个员工可能会问的问题').fill('访客车辆停哪里，免费多久？')

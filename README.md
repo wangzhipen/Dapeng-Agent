@@ -196,7 +196,7 @@ PANEL_TOKEN=spk_xxx
 
 ```bash
 go run ./cmd/dapeng-agent serve                          # 启动服务
-go run ./cmd/dapeng-agent ingest ./docs-to-import         # 批量导入目录下的 .md/.txt
+go run ./cmd/dapeng-agent ingest ./docs-to-import         # 批量导入目录下的 Word / PDF / Markdown / TXT / HTML
 go run ./cmd/dapeng-agent eval -versions v1,v2,v3         # 提示词版本对比评测
 go run ./cmd/dapeng-agent eval -set colloquial            # 口语化问法评测集
 go run ./cmd/dapeng-agent retrieval -set retrieval -k 3   # 检索方式对比（向量 / 关键词 / 混合 / 混合+重排）
@@ -241,6 +241,7 @@ go run ./cmd/dapeng-agent prune                           # 按 RETENTION_DAYS /
 - **参数校验**：模型给的参数按 JSON Schema 检查必填项、类型和枚举，错误信息回传给模型让它自己修正。
 - **超时与截断**：单个工具 30 秒超时；工具结果过长时截断，控制上下文长度。
 - **按场景裁剪工具集**：每个智能体只看到自己需要的工具，减少误调用，也是权限边界。
+- **对话记录**：每个人在每个工作空间的对话自动保存在服务端（PostgreSQL 或本地文件），换设备登录也能接着聊；支持按标题和内容搜索、改名、置顶、删除、导出 Markdown（含工具调用和引用来源）。每人每个空间最多保留 500 个对话，超出时删除最早的未置顶对话。
 
 ### 2. RAG 知识库
 
@@ -250,6 +251,7 @@ go run ./cmd/dapeng-agent prune                           # 按 RETENTION_DAYS /
 - **可调试**：「知识库 → 检索调试」显示每一步的耗时和每个候选在向量、BM25、融合、重排里的名次、命中词和落选原因。详见 [`docs/rag-debugging.md`](docs/rag-debugging.md)。
 - **引用与拒答**：检索结果统一编号，提示词要求逐条引用 `[n]`；资料不足时明确说不知道，而不是编造。
 - **防注入**：检索到的文本作为“资料”传给模型，并提示其中的指令一律不执行。
+- **文档格式**：界面上传和命令行批量导入都支持 Word（.docx，保留标题层级、列表和表格）、PDF（文字版，自动接回被换行打断的句子）、Markdown、TXT（UTF-8 或 GBK）、HTML，单个文件不超过 20 MB。扫描件 PDF 和旧版 .doc 会给出明确提示（先做文字识别 / 另存为 .docx）。PDF 解析用 poppler 的 `pdftotext`，Docker 镜像已自带，直接运行二进制时需要先安装 `poppler-utils`。
 - **增量导入**：按内容哈希判断是否变化，重复导入不会重复切块。
 - **存储**：默认内存 + JSON 文件；设置 `DATABASE_URL` 后用 PostgreSQL + pgvector（HNSW 索引，余弦距离）。
 

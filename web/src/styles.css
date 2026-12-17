@@ -241,3 +241,33 @@ tr.dropped td { color: var(--muted); }
 
 .card.crash { border-color: #f3c4c4; }
 .card.crash pre { white-space: pre-wrap; background: #fff5f5; color: #a12b2b; padding: 10px; border-radius: 6px; max-height: 240px; overflow: auto; }
+.upload-list { list-style: none; padding: 0; margin: 8px 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.upload-list li { display: grid; grid-template-columns: 18px minmax(0, 1fr); column-gap: 6px; }
+.upload-list li small { grid-column: 2; color: var(--muted); word-break: break-all; }
+.upload-list li.ok span { color: #1a7f37; }
+.upload-list li.error span, .upload-list li.error small { color: #c62828; }
+
+/* 历史对话 */
+.conv-list { width: 240px; flex-shrink: 0; border-right: 1px solid var(--border); padding: 16px 12px; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+.conv-head { display: flex; gap: 6px; }
+.conv-head .primary { flex: 1; }
+.conv-toggle { display: none; }
+.conv-body { display: flex; flex-direction: column; gap: 8px; min-height: 0; flex: 1; }
+.conv-search { width: 100%; }
+.conv-body ul { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; }
+.conv-body li { position: relative; border-radius: 8px; }
+.conv-body li.active, .conv-body li:hover { background: #eef2ff; }
+.conv-item { display: flex; flex-direction: column; align-items: flex-start; width: 100%; text-align: left; background: none; border: none; padding: 8px 28px 8px 8px; cursor: pointer; }
+.conv-title { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.conv-item small { color: var(--muted); font-size: 11px; }
+.pin { font-size: 10px; background: #fff4e5; color: #b45309; border-radius: 4px; padding: 0 4px; margin-right: 4px; }
+.conv-menu { position: absolute; right: 4px; top: 6px; }
+.conv-menu summary { list-style: none; cursor: pointer; padding: 0 6px; color: var(--muted); }
+.conv-menu summary::-webkit-details-marker { display: none; }
+.conv-menu[open] > div { position: absolute; right: 0; z-index: 5; background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 6px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 120px; box-shadow: 0 4px 16px rgba(0,0,0,.08); }
+@media (max-width: 900px) {
+  .conv-list { width: auto; border-right: none; border-bottom: 1px solid var(--border); padding: 10px 12px; }
+  .conv-toggle { display: block; flex: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .conv-list:not(.open) .conv-body { display: none; }
+  .conv-body ul { max-height: 50vh; }
+}

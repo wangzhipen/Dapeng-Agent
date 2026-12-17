@@ -24,6 +24,7 @@ export default function KnowledgePage() {
   const [title, setTitle] = useState('')
   const [text, setText] = useState('')
   const [msg, setMsg] = useState('')
+  const [uploads, setUploads] = useState<{ name: string; state: 'pending' | 'ok' | 'error'; detail?: string }[]>([])
   const [view, setView] = useState<{ doc: Doc; chunks: DocChunk[] } | null>(null)
 
   const load = () => api.get<{ documents: Doc[] }>('/api/kb/docs').then((r) => setDocs(r.documents ?? []))
@@ -46,19 +47,27 @@ export default function KnowledgePage() {
     }
   }
 
-  const upload = async (files: FileList | null) => {
-    if (!files?.length) return
-    try {
-      for (const f of Array.from(files)) {
-        const form = new FormData()
-        form.append('file', f)
-        await api.upload('/api/kb/upload', form)
+  // 逐个上传：一个文件失败不影响其他文件，最后列出每个文件的结果
+  const upload = async (input: HTMLInputElement) => {
+    const files = Array.from(input.files ?? [])
+    if (!files.length) return
+    setMsg('')
+    setUploads(files.map((f) => ({ name: f.name, state: 'pending' })))
+    let ok = 0
+    for (const [i, f] of files.entries()) {
+      const form = new FormData()
+      form.append('file', f)
+      try {
+        const d = await api.upload<Doc>('/api/kb/upload', form)
+        ok++
+        setUploads((u) => u.map((x, j) => (j === i ? { ...x, state: 'ok', detail: `${d.title} · ${d.chunks} 块` } : x)))
+      } catch (e) {
+        setUploads((u) => u.map((x, j) => (j === i ? { ...x, state: 'error', detail: errText(e) } : x)))
       }
-      setMsg(`已上传 ${files.length} 个文件`)
-      load()
-    } catch (e) {
-      setMsg(errText(e))
     }
+    input.value = ''
+    setMsg(`已导入 ${ok} / ${files.length} 个文件`)
+    load()
   }
 
   const remove = async (d: Doc) => {
@@ -107,9 +116,21 @@ export default function KnowledgePage() {
           {canEdit && <section className="card">
             <h3>导入文档</h3>
             <label className="file">
-              上传 .md / .txt 文件
-              <input type="file" multiple accept=".md,.txt,.markdown" onChange={(e) => upload(e.target.files)} />
+              上传文件（Word、PDF、Markdown、TXT、HTML，单个不超过 20 MB）
+              <input type="file" multiple accept=".md,.markdown,.txt,.docx,.pdf,.html,.htm" onChange={(e) => upload(e.currentTarget)} />
             </label>
+            {uploads.length > 0 && (
+              <ul className="upload-list">
+                {uploads.map((u, i) => (
+                  <li key={i} className={u.state}>
+                    <span>{u.state === 'pending' ? '⏳' : u.state === 'ok' ? '✓' : '✗'}</span>
+                    <b>{u.name}</b>
+                    <small>{u.state === 'pending' ? '解析中…' : u.detail}</small>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="muted small">扫描件 PDF 需要先做文字识别；旧版 .doc 请先另存为 .docx。</p>
             <p className="muted small">或直接粘贴文本：</p>
             <input placeholder="标题，例如：会议室预订规则" value={title} onChange={(e) => setTitle(e.target.value)} />
             <textarea rows={6} placeholder="# 标题&#10;## 小节&#10;正文……" value={text} onChange={(e) => setText(e.target.value)} />
