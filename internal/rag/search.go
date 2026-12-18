@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -104,6 +105,11 @@ func (kb *KB) search(ctx context.Context, query string, opt SearchOptions, debug
 		return nil, nil, fmt.Errorf("未知的检索方式 %q", opt.Mode)
 	}
 	recall := max(opt.TopK*5, 20, opt.Candidates)
+	// 看不到的文档在召回时就去掉，连检索调试里也不出现；有受限文档时多召回一些，免得结果变少
+	see := kb.visibleFunc(ctx)
+	if see != nil {
+		recall *= 2
+	}
 
 	tr := &Trace{Query: query, Mode: opt.Mode, TopK: opt.TopK, Recall: recall, MinScore: opt.MinScore, Rerank: opt.Rerank, Embedder: emb.Name(), Store: st.Name()}
 	clock := time.Now()
@@ -133,6 +139,9 @@ func (kb *KB) search(ctx context.Context, query string, opt SearchOptions, debug
 		if err != nil {
 			return nil, nil, err
 		}
+		if see != nil {
+			res = slices.DeleteFunc(res, func(r Scored) bool { return !see(r.Chunk.DocID) })
+		}
 		for rank, r := range res {
 			c := get(r.Chunk)
 			c.VectorRank, c.Vector = rank+1, round3(r.Score)
@@ -147,6 +156,9 @@ func (kb *KB) search(ctx context.Context, query string, opt SearchOptions, debug
 	tr.Tokens = significant(qTokens)
 	if opt.Mode != "vector" {
 		res := idx.search(qTokens, recall)
+		if see != nil {
+			res = slices.DeleteFunc(res, func(r Scored) bool { return !see(r.Chunk.DocID) })
+		}
 		for rank, r := range res {
 			c := get(r.Chunk)
 			c.KeywordRank, c.BM25 = rank+1, round3(r.Score)

@@ -21,6 +21,7 @@ import (
 	"github.com/wangzhipen/Dapeng-Agent/internal/app"
 	"github.com/wangzhipen/Dapeng-Agent/internal/audit"
 	"github.com/wangzhipen/Dapeng-Agent/internal/auth"
+	"github.com/wangzhipen/Dapeng-Agent/internal/rag"
 	"github.com/wangzhipen/Dapeng-Agent/internal/tools"
 )
 
@@ -165,6 +166,7 @@ func (s *Server) Handler() http.Handler {
 	ws("POST /api/kb/docs", m, s.kbAdd)
 	ws("POST /api/kb/upload", m, s.kbUpload)
 	ws("DELETE /api/kb/docs/{id}", m, s.kbDelete)
+	ws("PUT /api/kb/docs/{id}/access", a, s.kbSetAccess)
 	ws("POST /api/kb/search", v, s.kbSearch)
 	ws("POST /api/kb/debug", v, s.kbDebug)
 	ws("POST /api/kb/chunk-preview", v, s.kbChunkPreview)
@@ -316,6 +318,8 @@ func (s *Server) authed(h handler, sc scope, min auth.Role) http.Handler {
 				return
 			}
 			c.WS, c.Role, c.RT = id, role, rt
+			// 知识库按文档的可见范围过滤：对话、工作流、检索都从 ctx 里取检索人
+			r = r.WithContext(rag.WithViewer(r.Context(), rag.Viewer{Email: p.User.Email, Role: string(role), Admin: role == auth.RoleAdmin || p.User.SuperAdmin}))
 		}
 		h(w, r, c)
 	})

@@ -86,7 +86,7 @@ func (s *Server) kbChunkPreview(w http.ResponseWriter, r *http.Request, c *call)
 			return
 		}
 		doc, ok := c.RT.KB.Doc(req.DocID)
-		if !ok {
+		if !ok || !c.RT.KB.CanSee(r.Context(), req.DocID) {
 			writeErr(w, 404, rag.ErrDocNotFound)
 			return
 		}
@@ -139,6 +139,10 @@ func (s *Server) kbChunkPreview(w http.ResponseWriter, r *http.Request, c *call)
 }
 
 func (s *Server) kbDocChunks(w http.ResponseWriter, r *http.Request, c *call) {
+	if !c.RT.KB.CanSee(r.Context(), r.PathValue("id")) {
+		writeErr(w, 404, rag.ErrDocNotFound)
+		return
+	}
 	chunks, err := c.RT.KB.DocChunks(r.PathValue("id"))
 	if err != nil {
 		writeErr(w, 404, err)

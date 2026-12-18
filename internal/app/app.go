@@ -357,6 +357,9 @@ func (a *App) Runtime(ctx context.Context, ws string) (*Runtime, error) {
 		return nil, err
 	}
 	rt.KB.Namespace = ws
+	if err := rt.KB.AttachAccess(ctx, store.Of(a.Store, "kb_access", ws)); err != nil {
+		return nil, fmt.Errorf("读取知识库文档的可见范围: %w", err)
+	}
 	if err := rt.KB.Attach(ctx, store.Of(a.Store, "kb_source", ws), store.Of(a.Store, "kb_config", ws), a.Reranker); err != nil {
 		return nil, fmt.Errorf("读取知识库检索配置: %w", err)
 	}

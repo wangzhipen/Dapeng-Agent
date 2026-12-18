@@ -297,8 +297,14 @@ func (kb *KB) Sandbox(ctx context.Context, chunk ChunkOptions) (*KB, error) {
 	sb.cfg = cfg
 	sb.rerankers = kb.rerankers
 	sb.Namespace = kb.Namespace
+	kb.mu.RLock()
+	sb.access = make(map[string]Access, len(kb.access)) // 调参沙箱和正式知识库用同一套可见范围
+	for k, v := range kb.access {
+		sb.access[k] = v
+	}
+	kb.mu.RUnlock()
 	for _, s := range srcs {
-		if _, err := sb.Ingest(ctx, s.Title, s.Source, s.Text, nil); err != nil {
+		if _, err := sb.ingest(ctx, s.Title, s.Source, s.Text, nil, true, time.Time{}); err != nil { // 沙箱要装下全部文档，检索时再按可见范围过滤
 			return nil, fmt.Errorf("%s: %w", s.Source, err)
 		}
 	}

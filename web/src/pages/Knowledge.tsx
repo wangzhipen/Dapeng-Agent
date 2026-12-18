@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
-import { api, atLeast, chunkLabel, fmtTime, type Doc, type DocChunk, type KBConfigView } from '../api'
+import { accessLabel, api, atLeast, chunkLabel, fmtTime, type Doc, type DocChunk, type KBConfigView } from '../api'
 import { useSession } from '../session'
+import AccessEditor from './knowledge/Access'
 import ChunkPreviewPanel from './knowledge/ChunkPreview'
 import ConfigPanel from './knowledge/Config'
 import DebugPanel from './knowledge/Debug'
@@ -28,6 +29,9 @@ export default function KnowledgePage() {
   const [uploads, setUploads] = useState<{ name: string; state: 'pending' | 'ok' | 'error'; detail?: string }[]>([])
   const [view, setView] = useState<{ doc: Doc; chunks: DocChunk[] } | null>(null)
   const [docQ, setDocQ] = useState('')
+  const [editAccess, setEditAccess] = useState<Doc | null>(null)
+  // 导入时就限制可见范围，敏感文档不会有「先对所有人可见」的空档
+  const [newAccess, setNewAccess] = useState<'' | 'member' | 'admin'>('')
   const shownDocs = docQ.trim() ? docs.filter((d) => `${d.title}\n${d.source}`.toLowerCase().includes(docQ.trim().toLowerCase())) : docs
 
   const load = () => api.get<{ documents: Doc[] }>('/api/kb/docs').then((r) => setDocs(r.documents ?? []))
@@ -40,7 +44,12 @@ export default function KnowledgePage() {
   const addText = async () => {
     if (!title.trim() || !text.trim()) return
     try {
-      const d = await api.post<Doc>('/api/kb/docs', { title, source: title.endsWith('.md') ? title : `${title}.md`, text })
+      const d = await api.post<Doc>('/api/kb/docs', {
+        title,
+        source: title.endsWith('.md') ? title : `${title}.md`,
+        text,
+        ...(newAccess ? { access: { minRole: newAccess } } : {}),
+      })
       setTitle('')
       setText('')
       setMsg(d.redacted ? `已导入，自动遮盖了 ${d.redacted} 处疑似密码/密钥` : '已导入')
@@ -60,6 +69,7 @@ export default function KnowledgePage() {
     for (const [i, f] of files.entries()) {
       const form = new FormData()
       form.append('file', f)
+      if (newAccess) form.append('access', JSON.stringify({ minRole: newAccess }))
       try {
         const d = await api.upload<Doc>('/api/kb/upload', form)
         ok++
@@ -121,6 +131,14 @@ export default function KnowledgePage() {
         <div className={canEdit ? 'kb-docs-grid' : ''}>
           {canEdit && <section className="card">
             <h3>导入文档</h3>
+            <label className="field-inline">
+              导入后谁能看到
+              <select value={newAccess} onChange={(e) => setNewAccess(e.target.value as '' | 'member' | 'admin')}>
+                <option value="">所有人</option>
+                <option value="member">成员及以上（只读成员看不到）</option>
+                <option value="admin">仅管理员</option>
+              </select>
+            </label>
             <label className="file">
               上传文件（Word、PDF、Markdown、TXT、HTML，单个不超过 20 MB）
               <input type="file" multiple accept=".md,.markdown,.txt,.docx,.pdf,.html,.htm" onChange={(e) => upload(e.currentTarget)} />
@@ -166,11 +184,21 @@ export default function KnowledgePage() {
               <tbody>
                 {shownDocs.map((d) => (
                   <tr key={d.id}>
-                    <td>{d.title}</td>
+                    <td>
+                      {d.title}
+                      {d.access && (
+                        <span className="chip mid access-chip" title={d.access.users?.length ? `另外允许：${d.access.users.join('、')}` : undefined}>
+                          <Icon name="lock" size={11} /> {accessLabel(d.access)}
+                        </span>
+                      )}
+                    </td>
                     <td><small>{d.source}</small></td>
                     <td><button className="link" onClick={() => showChunks(d)}>{d.chunks}</button></td>
                     <td className="nowrap"><small>{fmtTime(d.createdAt)}</small></td>
-                    <td>{canEdit && <button className="link danger" onClick={() => remove(d)}>删除</button>}</td>
+                    <td className="nowrap">
+                      {isAdmin && <button className="link" onClick={() => setEditAccess(d)}>可见范围</button>}
+                      {canEdit && <button className="link danger" onClick={() => remove(d)}>删除</button>}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -178,6 +206,8 @@ export default function KnowledgePage() {
           </section>
         </div>
       )}
+
+      {editAccess && <AccessEditor doc={editAccess} onClose={() => setEditAccess(null)} onSaved={load} />}
 
       {view && (
         <div className="modal-mask" onClick={() => setView(null)}>

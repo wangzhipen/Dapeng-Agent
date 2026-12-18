@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -125,7 +126,7 @@ func (s *Server) feedback(w http.ResponseWriter, r *http.Request, c *call) {
 }
 
 func (s *Server) kbDocs(w http.ResponseWriter, r *http.Request, c *call) {
-	docs, err := c.RT.KB.Documents(r.Context())
+	docs, err := c.RT.KB.VisibleDocuments(r.Context())
 	if err != nil {
 		writeErr(w, 500, err)
 		return
@@ -135,16 +136,26 @@ func (s *Server) kbDocs(w http.ResponseWriter, r *http.Request, c *call) {
 
 func (s *Server) kbAdd(w http.ResponseWriter, r *http.Request, c *call) {
 	var req struct {
-		Title  string   `json:"title"`
-		Source string   `json:"source"`
-		Text   string   `json:"text"`
-		Tags   []string `json:"tags"`
+		Title  string      `json:"title"`
+		Source string      `json:"source"`
+		Text   string      `json:"text"`
+		Tags   []string    `json:"tags"`
+		Access *rag.Access `json:"access"` // 可选：导入时就限制可见范围
 	}
 	if err := decode(r, &req); err != nil {
 		writeErr(w, 400, err)
 		return
 	}
+	if req.Access != nil {
+		if _, err := req.Access.Normalize(); err != nil {
+			writeErr(w, 400, err)
+			return
+		}
+	}
 	doc, err := c.RT.KB.Ingest(r.Context(), req.Title, req.Source, req.Text, req.Tags)
+	if err == nil {
+		doc, err = s.applyAccess(r, c, doc, req.Access)
+	}
 	detail := req.Source
 	if doc.Redacted > 0 {
 		detail = strings.TrimPrefix(fmt.Sprintf("%s，自动遮盖 %d 处疑似密码/密钥", req.Source, doc.Redacted), "，")
@@ -188,7 +199,22 @@ func (s *Server) kbUpload(w http.ResponseWriter, r *http.Request, c *call) {
 	if title == "" {
 		title = strings.TrimSuffix(name, path.Ext(name))
 	}
+	var access *rag.Access
+	if v := strings.TrimSpace(r.FormValue("access")); v != "" {
+		access = &rag.Access{}
+		if err := json.Unmarshal([]byte(v), access); err != nil {
+			writeErr(w, 400, errors.New("可见范围格式不对"))
+			return
+		}
+		if _, err := access.Normalize(); err != nil {
+			writeErr(w, 400, err)
+			return
+		}
+	}
 	doc, err := c.RT.KB.Ingest(r.Context(), title, "upload/"+name, parsed.Text, nil)
+	if err == nil {
+		doc, err = s.applyAccess(r, c, doc, access)
+	}
 	detail := fmt.Sprintf("%s，%d 字节，%d 字", parsed.Kind, len(data), utf8.RuneCountInString(parsed.Text))
 	if doc.Redacted > 0 {
 		detail += fmt.Sprintf("，自动遮盖 %d 处疑似密码/密钥", doc.Redacted)
@@ -201,8 +227,76 @@ func (s *Server) kbUpload(w http.ResponseWriter, r *http.Request, c *call) {
 	writeJSON(w, 201, doc)
 }
 
+// applyAccess 在导入后立即设置可见范围（导入时选了「仅部分人可见」）。
+func (s *Server) applyAccess(r *http.Request, c *call, doc rag.Document, a *rag.Access) (rag.Document, error) {
+	if a == nil || !a.Restricted() {
+		return doc, nil
+	}
+	a.UpdatedBy = actorName(c.P.User)
+	got, err := c.RT.KB.SetAccess(r.Context(), doc.ID, *a)
+	if err != nil {
+		return doc, err
+	}
+	doc.Access = &got
+	return doc, nil
+}
+
+// kbSetAccess 设置文档的可见范围（空间管理员）。minRole 和 users 都为空表示对所有人可见。
+func (s *Server) kbSetAccess(w http.ResponseWriter, r *http.Request, c *call) {
+	var req rag.Access
+	if err := decode(r, &req); err != nil {
+		writeErr(w, 400, err)
+		return
+	}
+	id := r.PathValue("id")
+	title := id
+	if d, ok := c.RT.KB.Doc(id); ok {
+		title = d.Title
+	}
+	req.UpdatedBy = actorName(c.P.User)
+	a, err := c.RT.KB.SetAccess(r.Context(), id, req)
+	shown := a
+	if err != nil {
+		shown = req // 失败时记录请求的内容
+	}
+	detail := "所有人可见"
+	if shown.Restricted() {
+		detail = accessText(shown)
+	}
+	c.audit(s, r, "kb.access", title, detail, err)
+	switch {
+	case errors.Is(err, rag.ErrDocNotFound):
+		writeErr(w, 404, err)
+	case err != nil:
+		writeErr(w, 400, err)
+	default:
+		writeJSON(w, 200, a)
+	}
+}
+
+func accessText(a rag.Access) string {
+	var parts []string
+	switch a.MinRole {
+	case "member":
+		parts = append(parts, "成员及以上")
+	case "admin":
+		parts = append(parts, "仅管理员")
+	}
+	if len(a.Users) > 0 {
+		parts = append(parts, "指定人员："+strings.Join(a.Users, "、"))
+	}
+	if a.MinRole == "" {
+		parts = append(parts, "管理员")
+	}
+	return strings.Join(parts, "；")
+}
+
 func (s *Server) kbDelete(w http.ResponseWriter, r *http.Request, c *call) {
 	id := r.PathValue("id")
+	if !c.RT.KB.CanSee(r.Context(), id) {
+		writeErr(w, 404, rag.ErrDocNotFound)
+		return
+	}
 	title := id
 	if d, ok := c.RT.KB.Doc(id); ok {
 		title = d.Title

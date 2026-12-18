@@ -72,6 +72,10 @@ type KB struct {
 	bm25  *bm25Index
 	docs  map[string]Document
 	ready bool
+
+	// access 是设置了可见范围的文档（见 access.go），accessCol 是它的持久化位置。
+	access    map[string]Access
+	accessCol *store.Collection
 }
 
 // NewKB 创建知识库并从存储加载关键词索引。
@@ -139,6 +143,17 @@ func (kb *KB) Info() map[string]any {
 func (kb *KB) Documents(ctx context.Context) ([]Document, error) { return kb.curStore().Documents(ctx) }
 
 // DocID 由来源生成稳定 ID：同一来源重复导入会覆盖旧版本。
+// idOf 返回本空间里某个来源对应的文档 ID。
+func (kb *KB) idOf(source string) string {
+	if kb.Namespace != "" {
+		return DocID(kb.Namespace + "\x00" + source)
+	}
+	return DocID(source)
+}
+
+// ErrDocHidden 表示同名文档已存在但设置了可见范围，当前用户无权覆盖。
+var ErrDocHidden = errors.New("已经有一篇同名文档，并且设置了可见范围，你没有权限覆盖它；请换个文件名，或请空间管理员处理")
+
 func DocID(source string) string {
 	sum := sha256.Sum256([]byte(source))
 	return "doc_" + hex.EncodeToString(sum[:6])
@@ -164,9 +179,10 @@ func (kb *KB) ingest(ctx context.Context, title, source, text string, tags []str
 		title = strings.TrimSuffix(filepath.Base(source), filepath.Ext(source))
 	}
 	hash := contentHash(title, text)
-	id := DocID(source)
-	if kb.Namespace != "" {
-		id = DocID(kb.Namespace + "\x00" + source)
+	id := kb.idOf(source)
+	// 同一来源会覆盖原文档：看不到原文档的人不能借重新上传覆盖它（重建索引用的 ctx 不受限制）
+	if !force && !kb.CanSee(ctx, id) {
+		return Document{}, ErrDocHidden
 	}
 	kb.mu.RLock()
 	old, exists := kb.docs[id]
@@ -278,6 +294,7 @@ func (kb *KB) Delete(ctx context.Context, docID string) error {
 			return err
 		}
 	}
+	kb.forgetAccess(ctx, docID)
 	return kb.reload(ctx)
 }
 

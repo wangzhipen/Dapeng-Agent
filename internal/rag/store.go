@@ -24,6 +24,8 @@ type Document struct {
 	CreatedAt time.Time `json:"createdAt"`
 	// Redacted 是这次导入自动遮盖的疑似密码、密钥处数（见 RedactSecrets），只在导入接口的返回里有，不入库。
 	Redacted int `json:"redacted,omitempty"`
+	// Access 是文档的可见范围，只在文档列表接口里返回，不入库（单独保存，见 access.go）。
+	Access *Access `json:"access,omitempty"`
 }
 
 // Chunk 是文档切分后的一块。

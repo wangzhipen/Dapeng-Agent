@@ -389,6 +389,20 @@ export interface Doc {
   runes: number
   createdAt: string
   redacted?: number // 这次导入自动遮盖的疑似密码、密钥处数
+  access?: DocAccess // 可见范围；没有时空间里所有人可见
+}
+/** 文档可见范围：满足任一条件即可看到——角色不低于 minRole、邮箱在 users 里、是空间管理员 */
+export interface DocAccess {
+  minRole?: '' | 'member' | 'admin'
+  users?: string[]
+  updatedBy?: string
+  updatedAt?: string
+}
+export function accessLabel(a?: DocAccess): string {
+  if (!a || (!a.minRole && !a.users?.length)) return '所有人'
+  const parts = [a.minRole === 'admin' ? '仅管理员' : a.minRole === 'member' ? '成员及以上' : '仅管理员']
+  if (a.users?.length) parts.push(`另有 ${a.users.length} 人`)
+  return parts.join(' · ')
 }
 export interface PromptVersion {
   version: string
