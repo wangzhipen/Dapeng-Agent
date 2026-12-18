@@ -157,7 +157,9 @@ func (c Config) UseMock() bool {
 
 // Runtime 是一个工作空间的运行环境：知识库、提示词版本、运行记录、智能体和工作流引擎都是独立的。
 type Runtime struct {
-	WS        string
+	WS string
+	// Model 是本空间用的对话模型：没有单独配置时就是平台的 App.Model（跟着平台配置变）。
+	Model     *llm.Switch
 	KB        *rag.KB
 	Tools     *tools.Registry
 	Prompts   *prompt.Store
@@ -376,12 +378,18 @@ func (a *App) Runtime(ctx context.Context, ws string) (*Runtime, error) {
 			return nil, fmt.Errorf("智能体 %s 引用的提示词 %s 不存在", p.ID, p.Prompt)
 		}
 	}
-	rt.Agent = agent.New(a.Model, rt.Tools, rt.Prompts, rt.Traces, a.profiles)
+	rt.Model = llm.NewSwitch(a.Model)
+	if wm, err := a.Settings.WorkspaceModel(ctx, ws); err != nil {
+		return nil, err
+	} else if wm != nil {
+		rt.Model.Set(BuildChat(*wm, a.Cfg.MockDelay))
+	}
+	rt.Agent = agent.New(rt.Model, rt.Tools, rt.Prompts, rt.Traces, a.profiles)
 	rt.Agent.Now = func() time.Time { return time.Now().In(a.Loc) }
 	if rt.Workflows, err = workflow.NewEngine(a.defs, store.Of(a.Store, "workflow_run", ws)); err != nil {
 		return nil, err
 	}
-	rt.Workflows.Tools, rt.Workflows.KB, rt.Workflows.Model, rt.Workflows.Prompts, rt.Workflows.Agent, rt.Workflows.Traces = rt.Tools, rt.KB, a.Model, rt.Prompts, rt.Agent, rt.Traces
+	rt.Workflows.Tools, rt.Workflows.KB, rt.Workflows.Model, rt.Workflows.Prompts, rt.Workflows.Agent, rt.Workflows.Traces = rt.Tools, rt.KB, rt.Model, rt.Prompts, rt.Agent, rt.Traces
 	if err := rt.Workflows.AttachStore(ctx, store.Of(a.Store, "workflow_def", ws), store.Of(a.Store, "workflow_def_version", ws), store.Of(a.Store, "workflow_hook", ws)); err != nil {
 		return nil, fmt.Errorf("读取工作流定义: %w", err)
 	}

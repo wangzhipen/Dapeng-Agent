@@ -11,7 +11,7 @@ import {
 } from '../api'
 import { Icon, Loading, ErrorState } from '../ui'
 
-const providerNames: Record<string, string> = {
+export const providerNames: Record<string, string> = {
   openai: 'OpenAI',
   deepseek: 'DeepSeek',
   dashscope: '通义千问（阿里云百炼）',
@@ -22,10 +22,10 @@ const providerNames: Record<string, string> = {
   custom: '其他 OpenAI 兼容服务',
   mock: '演示模式（离线 Mock，不调用真实模型）',
 }
-const providerOrder = ['openai', 'deepseek', 'dashscope', 'moonshot', 'zhipu', 'siliconflow', 'ollama', 'custom', 'mock']
+export const providerOrder = ['openai', 'deepseek', 'dashscope', 'moonshot', 'zhipu', 'siliconflow', 'ollama', 'custom', 'mock']
 
 // 常见模型名，只作输入提示，可以填任意名称
-const chatHints: Record<string, string[]> = {
+export const chatHints: Record<string, string[]> = {
   openai: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini'],
   deepseek: ['deepseek-chat'],
   dashscope: ['qwen-plus', 'qwen-max', 'qwen-turbo'],

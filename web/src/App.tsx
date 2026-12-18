@@ -34,7 +34,7 @@ const PAGES: PageDef[] = [
   { id: 'frameworks', name: 'LangChain · LlamaIndex', desc: '框架智能体 · 检索器对比', icon: 'layers', group: '构建' },
   { id: 'eval', name: '评测调优', desc: '版本对比 · 检索评测', icon: 'eval', group: '运营' },
   { id: 'observe', name: '运行监控', desc: '链路追踪 · 指标', icon: 'activity', group: '运营' },
-  { id: 'members', name: '成员', desc: '角色 · 权限', icon: 'users', group: '管理' },
+  { id: 'members', name: '成员', desc: '角色 · 权限 · 空间模型', icon: 'users', group: '管理' },
   { id: 'audit', name: '审计日志', desc: '谁在何时做了什么', min: 'admin', icon: 'audit', group: '管理' },
   { id: 'admin', name: '平台管理', desc: '用户 · 空间 · 模型 · 连接器', super: true, icon: 'settings', group: '管理' },
 ]

@@ -88,9 +88,18 @@ func (a *App) ModelSource() string {
 }
 
 // IsMock 表示当前用的是离线演示模型。
-func (a *App) IsMock() bool {
-	_, ok := a.Model.Current().(*llm.Mock)
-	return ok
+func (a *App) IsMock() bool { return IsMockModel(a.Model) }
+
+// IsMockModel 判断模型（可以是层层包装的 Switch）最终是不是离线演示模型。
+func IsMockModel(m llm.ChatModel) bool {
+	for {
+		sw, ok := m.(*llm.Switch)
+		if !ok {
+			_, mock := m.(*llm.Mock)
+			return mock
+		}
+		m = sw.Current()
+	}
 }
 
 // BuildChat 按配置创建对话模型。
@@ -512,4 +521,33 @@ func redactURL(raw string) string {
 	u.User = nil
 	u.RawQuery = ""
 	return u.String()
+}
+
+// ErrModelCheck 表示保存前试调用对话模型失败。
+var ErrModelCheck = errors.New("对话模型调用失败")
+
+// ApplyWorkspaceModel 设置空间自己的对话模型（m 为 nil 表示改回跟随平台）。保存前先试着调用一次，
+// 调不通就不保存并返回原因；保存后本空间的对话、工作流立即改用新模型。
+func (a *App) ApplyWorkspaceModel(ctx context.Context, ws string, m *settings.Model, by string) error {
+	rt, err := a.Runtime(ctx, ws)
+	if err != nil {
+		return err
+	}
+	if m == nil {
+		if err := a.Settings.ClearWorkspaceModel(ctx, ws); err != nil {
+			return err
+		}
+		rt.Model.Set(a.Model)
+		return nil
+	}
+	if m.Provider != "mock" {
+		if chk := TestModel(ctx, settings.Model{Provider: m.Provider, BaseURL: m.BaseURL, Model: m.Model, APIKey: m.APIKey, EmbedModel: "local-hash"}); !chk.OK {
+			return fmt.Errorf("%w，没有保存：%s", ErrModelCheck, chk.Error)
+		}
+	}
+	if err := a.Settings.SaveWorkspaceModel(ctx, ws, *m, by); err != nil {
+		return err
+	}
+	rt.Model.Set(BuildChat(*m, a.Cfg.MockDelay))
+	return nil
 }

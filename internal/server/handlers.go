@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/wangzhipen/Dapeng-Agent/internal/agent"
+	"github.com/wangzhipen/Dapeng-Agent/internal/app"
 	"github.com/wangzhipen/Dapeng-Agent/internal/audit"
 	"github.com/wangzhipen/Dapeng-Agent/internal/auth"
 	"github.com/wangzhipen/Dapeng-Agent/internal/docparse"
@@ -31,8 +32,8 @@ import (
 func (s *Server) info(w http.ResponseWriter, r *http.Request, c *call) {
 	a := s.App
 	writeJSON(w, 200, map[string]any{
-		"mock":       a.IsMock(),
-		"model":      a.Model.Name(),
+		"mock":       app.IsMockModel(c.RT.Model),
+		"model":      c.RT.Model.Name(),
 		"kb":         c.RT.KB.Info(),
 		"connectors": a.Connectors(),
 		"tools":      len(c.RT.Tools.List()),

@@ -135,6 +135,9 @@ func (s *Server) Handler() http.Handler {
 	super("DELETE /api/admin/vars/{name}", s.deleteVar)
 
 	// 空间成员和审计
+	ws("GET /api/workspace/model", a, s.getWSModel)
+	ws("PUT /api/workspace/model", a, s.saveWSModel)
+	ws("DELETE /api/workspace/model", a, s.resetWSModel)
 	ws("GET /api/members", v, s.members)
 	ws("POST /api/members", a, s.addMember)
 	ws("PATCH /api/members/{id}", a, s.updateMember)

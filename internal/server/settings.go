@@ -11,6 +11,7 @@ import (
 	"github.com/wangzhipen/Dapeng-Agent/internal/secret"
 	"github.com/wangzhipen/Dapeng-Agent/internal/settings"
 	"github.com/wangzhipen/Dapeng-Agent/internal/store"
+	"time"
 )
 
 // modelView 是返回给界面的模型配置：密钥只给“已设置（…尾号）”提示。
@@ -50,7 +51,7 @@ func (s *Server) modelView() modelView {
 
 func settingsErr(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, settings.ErrInvalid), errors.Is(err, app.ErrEmbedder):
+	case errors.Is(err, settings.ErrInvalid), errors.Is(err, app.ErrEmbedder), errors.Is(err, app.ErrModelCheck):
 		writeErr(w, 400, err)
 	case errors.Is(err, store.ErrNotFound), errors.Is(err, os.ErrNotExist):
 		writeErr(w, 404, errors.New("不存在"))
@@ -320,3 +321,73 @@ tools:
       id: {type: string, description: 客户编号, required: true}
       content: {type: string, description: 跟进内容, required: true}
 `
+
+// ---- 空间自己的对话模型（空间管理员） ----
+
+type wsModelView struct {
+	Custom     bool              `json:"custom"` // 是否单独配置了
+	Provider   string            `json:"provider,omitempty"`
+	BaseURL    string            `json:"baseUrl,omitempty"`
+	Model      string            `json:"model,omitempty"`
+	APIKeyHint string            `json:"apiKeyHint,omitempty"`
+	UpdatedAt  string            `json:"updatedAt,omitempty"`
+	UpdatedBy  string            `json:"updatedBy,omitempty"`
+	Running    string            `json:"running"`  // 本空间正在用的
+	Platform   string            `json:"platform"` // 平台默认的
+	Providers  map[string]string `json:"providers"`
+}
+
+func (s *Server) wsModelView(r *http.Request, c *call) (wsModelView, error) {
+	v := wsModelView{Running: c.RT.Model.Name(), Platform: s.App.Model.Name(), Providers: settings.Providers}
+	m, err := s.App.Settings.WorkspaceModel(r.Context(), c.WS)
+	if err != nil || m == nil {
+		return v, err
+	}
+	v.Custom, v.Provider, v.BaseURL, v.Model, v.APIKeyHint, v.UpdatedBy = true, m.Provider, m.BaseURL, m.Model, secret.Hint(m.APIKey), m.UpdatedBy
+	if !m.UpdatedAt.IsZero() {
+		v.UpdatedAt = m.UpdatedAt.Format(time.RFC3339)
+	}
+	return v, nil
+}
+
+func (s *Server) getWSModel(w http.ResponseWriter, r *http.Request, c *call) {
+	v, err := s.wsModelView(r, c)
+	if err != nil {
+		writeErr(w, 500, err)
+		return
+	}
+	writeJSON(w, 200, v)
+}
+
+func (s *Server) saveWSModel(w http.ResponseWriter, r *http.Request, c *call) {
+	var in settings.ModelInput
+	if err := decode(r, &in); err != nil {
+		writeErr(w, 400, err)
+		return
+	}
+	cur, err := s.App.Settings.WorkspaceModel(r.Context(), c.WS)
+	if err != nil {
+		writeErr(w, 500, err)
+		return
+	}
+	m, err := settings.ResolveChat(in, cur)
+	if err == nil {
+		err = s.App.ApplyWorkspaceModel(r.Context(), c.WS, &m, actorName(c.P.User))
+	}
+	c.audit(s, r, "workspace.model", c.WS, strings.TrimPrefix(m.Provider+":"+m.Model, ":"), err)
+	if err != nil {
+		settingsErr(w, err)
+		return
+	}
+	s.getWSModel(w, r, c)
+}
+
+func (s *Server) resetWSModel(w http.ResponseWriter, r *http.Request, c *call) {
+	err := s.App.ApplyWorkspaceModel(r.Context(), c.WS, nil, actorName(c.P.User))
+	c.audit(s, r, "workspace.model_reset", c.WS, "改回跟随平台", err)
+	if err != nil {
+		settingsErr(w, err)
+		return
+	}
+	s.getWSModel(w, r, c)
+}

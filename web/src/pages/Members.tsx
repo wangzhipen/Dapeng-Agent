@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api, ApiError, fmtTime, roleName, type MemberInfo, type Role } from '../api'
 import { useSession } from '../session'
 import { Empty, Icon, Loading } from '../ui'
+import WorkspaceModelCard from './WorkspaceModel'
 
 export default function MembersPage() {
   const { workspace, role, me } = useSession()
@@ -119,6 +120,7 @@ export default function MembersPage() {
           </table>
         )}
       </section>
+      {isAdmin && <WorkspaceModelCard />}
     </div>
   )
 }

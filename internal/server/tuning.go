@@ -160,7 +160,7 @@ type kbConfigView struct {
 }
 
 func (s *Server) kbConfigBody(r *http.Request, c *call) kbConfigView {
-	v := kbConfigView{Config: c.RT.KB.Config(), Strategies: rag.Strategies, RerankModes: rag.RerankModes, ChatModel: s.App.Model.Name()}
+	v := kbConfigView{Config: c.RT.KB.Config(), Strategies: rag.Strategies, RerankModes: rag.RerankModes, ChatModel: c.RT.Model.Name()}
 	if m := s.App.ActiveModel(); m.RerankModel != "" {
 		v.APIRerank = m.RerankModel
 	}
@@ -286,7 +286,7 @@ func (s *Server) evalRun(w http.ResponseWriter, r *http.Request, c *call) {
 		return
 	}
 	defer s.evalMu.Unlock()
-	e := eval.NewExperiment(eval.KindPrompt, setName(req.Set), actorName(c.P.User), s.App.Model.Name(), trimNote(req.Note))
+	e := eval.NewExperiment(eval.KindPrompt, setName(req.Set), actorName(c.P.User), c.RT.Model.Name(), trimNote(req.Note))
 	e.Prompt = "assistant"
 	for _, v := range req.Versions {
 		e.Prompts = append(e.Prompts, eval.Run(r.Context(), c.RT.Agent, cases, v))
@@ -327,7 +327,7 @@ func (s *Server) evalRetrieval(w http.ResponseWriter, r *http.Request, c *call) 
 		writeErr(w, 400, err)
 		return
 	}
-	e := eval.NewExperiment(eval.KindRetrieval, setName(req.Set), actorName(c.P.User), s.App.Model.Name(), trimNote(req.Note))
+	e := eval.NewExperiment(eval.KindRetrieval, setName(req.Set), actorName(c.P.User), c.RT.Model.Name(), trimNote(req.Note))
 	e.Retrieval = res
 	s.saveExperiment(r, c, &e)
 	writeJSON(w, 200, map[string]any{"id": e.ID, "results": res, "best": e.Best})
@@ -363,7 +363,7 @@ func (s *Server) evalChunking(w http.ResponseWriter, r *http.Request, c *call) {
 		writeErr(w, 400, err)
 		return
 	}
-	e := eval.NewExperiment(eval.KindChunking, setName(req.Set), actorName(c.P.User), s.App.Model.Name(), trimNote(req.Note))
+	e := eval.NewExperiment(eval.KindChunking, setName(req.Set), actorName(c.P.User), c.RT.Model.Name(), trimNote(req.Note))
 	e.Chunking = res
 	s.saveExperiment(r, c, &e)
 	writeJSON(w, 200, map[string]any{"id": e.ID, "results": res, "best": e.Best})
