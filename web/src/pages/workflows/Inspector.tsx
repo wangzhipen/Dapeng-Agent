@@ -1,6 +1,6 @@
 // 右侧的配置面板：选中节点时编辑节点，没选中时编辑流程本身（名称、输入、结果）。
-import { useState } from 'react'
-import { api, type AgentProfile, type DebugResult, type StepResult, type ToolInfo, type WorkflowDef, type WorkflowInput, type WorkflowStep } from '../../api'
+import { useEffect, useState } from 'react'
+import { api, type NotifyChannel, type AgentProfile, type DebugResult, type StepResult, type ToolInfo, type WorkflowDef, type WorkflowInput, type WorkflowStep } from '../../api'
 import { Icon, Spinner } from '../../ui'
 import { Field, JSONField, KVEditor, show, TextRef } from './fields'
 import { LOOP_BODY_TYPES, meta, NODE_TYPES, refsFor, serialize } from './model'
@@ -139,6 +139,8 @@ function StepFields({ s, set, refs, readOnly, tools, agents }: { s: WorkflowStep
           <p className="muted small">从节点下方的「是」「否」圆点拉线，连到满足和不满足时要走的步骤。没连线的一边会结束流程。</p>
         </>
       )
+    case 'notify':
+      return <NotifyFields s={s} set={set} refs={refs} readOnly={ro} />
     case 'approval':
       return (
         <Field label="审批说明" hint="审批的人会看到这句话">
@@ -383,4 +385,32 @@ function groupBy<T>(xs: T[], key: (x: T) => string): Record<string, T[]> {
   const out: Record<string, T[]> = {}
   for (const x of xs) (out[key(x)] ??= []).push(x)
   return out
+}
+
+/** 「发送通知」节点：选渠道、写标题和正文。渠道由空间管理员在「成员」页配置。 */
+function NotifyFields({ s, set, refs, readOnly }: { s: WorkflowStep; set: (p: Partial<WorkflowStep>) => void; refs: string[]; readOnly: boolean }) {
+  const [channels, setChannels] = useState<NotifyChannel[] | null>(null)
+  useEffect(() => {
+    api.get<{ channels: NotifyChannel[] }>('/api/notify/channels').then((r) => setChannels(r.channels ?? []), () => setChannels([]))
+  }, [])
+  const missing = !!s.channel && channels !== null && !channels.some((c) => c.id === s.channel)
+  return (
+    <>
+      <Field label="发到" hint={channels?.length === 0 ? '还没有通知渠道，请空间管理员到「成员」页的「消息通知」里添加' : undefined}>
+        <select value={s.channel ?? ''} disabled={readOnly} onChange={(e) => set({ channel: e.target.value })}>
+          <option value="">选择通知渠道</option>
+          {(channels ?? []).map((c) => (
+            <option key={c.id} value={c.id}>{c.name}{c.enabled ? '' : '（已停用）'}</option>
+          ))}
+          {missing && <option value={s.channel}>{s.channel}（渠道不存在）</option>}
+        </select>
+      </Field>
+      <Field label="标题" hint="留空时用流程名称">
+        <TextRef value={s.title ?? ''} onChange={(v) => set({ title: v })} refs={refs} readOnly={readOnly} label="标题" placeholder="例如：{{today}} 运维日报" />
+      </Field>
+      <Field label="内容" hint="支持 Markdown；可以插入前面步骤的结果，过长会自动截断">
+        <TextRef multiline rows={6} value={s.message ?? ''} onChange={(v) => set({ message: v })} refs={refs} readOnly={readOnly} label="内容" placeholder="{{steps.report}}" />
+      </Field>
+    </>
+  )
 }

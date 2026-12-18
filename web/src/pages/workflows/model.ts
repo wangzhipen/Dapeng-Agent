@@ -20,13 +20,14 @@ export const NODE_TYPES: Record<string, NodeMeta> = {
   loop: { label: '循环', icon: 'repeat', tone: 'amber', desc: '对列表的每一项运行一个步骤', make: () => ({ type: 'loop', items: '', do: { id: '', type: 'code', code: 'return item' } }) },
   code: { label: '代码', icon: 'code', tone: 'gray', desc: '用 JavaScript 处理数据', make: () => ({ type: 'code', code: 'return inputs' }) },
   set: { label: '变量', icon: 'edit', tone: 'gray', desc: '设置后面要用的变量', make: () => ({ type: 'set', vars: { name: '' } }) },
+  notify: { label: '发送通知', icon: 'send', tone: 'teal', desc: '发到企业微信、钉钉、飞书群或 Webhook', make: () => ({ type: 'notify', channel: '', title: '', message: '' }) },
   approval: { label: '人工审批', icon: 'hand', tone: 'rose', desc: '停下来等人确认', make: () => ({ type: 'approval', message: '' }) },
   end: { label: '结束', icon: 'flag', tone: 'green', desc: '结束流程并给出结果', make: () => ({ type: 'end', output: '' }) },
 }
 
 export const PALETTE_GROUPS: { title: string; types: string[] }[] = [
   { title: 'AI', types: ['llm', 'retrieve', 'agent'] },
-  { title: '集成', types: ['tool', 'http'] },
+  { title: '集成', types: ['tool', 'http', 'notify'] },
   { title: '逻辑', types: ['condition', 'loop', 'code', 'set'] },
   { title: '流程', types: ['approval', 'end'] },
 ]

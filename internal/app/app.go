@@ -20,6 +20,7 @@ import (
 	"github.com/wangzhipen/Dapeng-Agent/internal/automation"
 	"github.com/wangzhipen/Dapeng-Agent/internal/bizmock"
 	"github.com/wangzhipen/Dapeng-Agent/internal/llm"
+	"github.com/wangzhipen/Dapeng-Agent/internal/notify"
 	"github.com/wangzhipen/Dapeng-Agent/internal/prompt"
 	"github.com/wangzhipen/Dapeng-Agent/internal/rag"
 	"github.com/wangzhipen/Dapeng-Agent/internal/secret"
@@ -166,8 +167,10 @@ type Runtime struct {
 	Traces    *trace.Store
 	Agent     *agent.Agent
 	Workflows *workflow.Engine
-	kbStore   rag.Store
-	kbFile    string
+	// Notify 是本空间的通知渠道（企业微信、钉钉、飞书群机器人和 Webhook）。
+	Notify  *notify.Service
+	kbStore rag.Store
+	kbFile  string
 }
 
 // App 是组装好的应用。
@@ -393,6 +396,19 @@ func (a *App) Runtime(ctx context.Context, ws string) (*Runtime, error) {
 		return nil, err
 	}
 	rt.Workflows.Tools, rt.Workflows.KB, rt.Workflows.Model, rt.Workflows.Prompts, rt.Workflows.Agent, rt.Workflows.Traces = rt.Tools, rt.KB, rt.Model, rt.Prompts, rt.Agent, rt.Traces
+	if rt.Notify, err = notify.New(ctx, ws, store.Of(a.Store, "notify_channel", ws), a.Secrets); err != nil {
+		return nil, fmt.Errorf("读取通知渠道: %w", err)
+	}
+	rt.Workflows.OnEvent = func(event string, run workflow.Run, d workflow.Definition) {
+		rt.Notify.Dispatch(event, a.workflowMessage(event, run, d))
+	}
+	rt.Workflows.Notify = func(ctx context.Context, channel, title, text string, run workflow.Run) error {
+		d, _ := rt.Workflows.Def(run.Workflow)
+		if title == "" {
+			title = firstNonEmptyStr(d.Name, run.Workflow)
+		}
+		return rt.Notify.SendTo(ctx, channel, notify.Message{Title: title, Text: text, Link: a.workflowLink(), Workflow: run.Workflow, RunID: run.ID})
+	}
 	if err := rt.Workflows.AttachStore(ctx, store.Of(a.Store, "workflow_def", ws), store.Of(a.Store, "workflow_def_version", ws), store.Of(a.Store, "workflow_hook", ws)); err != nil {
 		return nil, fmt.Errorf("读取工作流定义: %w", err)
 	}

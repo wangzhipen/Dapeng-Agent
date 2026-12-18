@@ -444,6 +444,9 @@ export interface WorkflowStep {
   then?: string
   else?: string
   message?: string
+  /** notify 节点：通知渠道 ID 和标题（正文用 message） */
+  channel?: string
+  title?: string
   next?: string
   method?: string
   url?: string
@@ -835,4 +838,33 @@ export function relTime(s: string): string {
   if (d.toDateString() === y.toDateString()) return `昨天 ${hm}`
   const md = `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
   return d.getFullYear() === today.getFullYear() ? md : `${d.getFullYear()}-${md}`
+}
+
+// ---- 消息通知 ----
+export type NotifyType = 'wecom' | 'dingtalk' | 'feishu' | 'webhook'
+export type NotifyEvent = 'approval' | 'failed' | 'succeeded'
+export interface NotifyChannel {
+  id: string
+  name: string
+  type: NotifyType
+  enabled: boolean
+  events: NotifyEvent[] | null
+  workflows?: string[]
+  urlHint?: string
+  hasSecret: boolean
+  updatedBy?: string
+  updatedAt: string
+  lastAt?: string
+  lastError?: string
+}
+export const NOTIFY_TYPES: Record<NotifyType, { name: string; hint: string; secret: string }> = {
+  wecom: { name: '企业微信群机器人', hint: '群设置 → 群机器人 → 添加，复制 Webhook 地址（https://qyapi.weixin.qq.com/…）', secret: '' },
+  dingtalk: { name: '钉钉群机器人', hint: '群设置 → 机器人 → 自定义，安全设置选「加签」，复制 Webhook 地址和加签密钥', secret: '加签密钥（SEC 开头）' },
+  feishu: { name: '飞书群机器人', hint: '群设置 → 群机器人 → 自定义机器人，复制 Webhook 地址；开启「签名校验」时填密钥', secret: '签名校验密钥' },
+  webhook: { name: '通用 Webhook', hint: '以 JSON POST 到你的地址（title、text、link、event、workflow、runId）', secret: '签名密钥（可选，请求头 X-Dapeng-Signature: sha256=…）' },
+}
+export const NOTIFY_EVENTS: Record<NotifyEvent, string> = {
+  approval: '工作流等待审批',
+  failed: '工作流运行失败',
+  succeeded: '工作流运行完成（附结果，适合日报）',
 }

@@ -772,3 +772,4 @@ label.search input:focus { box-shadow: none; }
 .access-users { display: grid; gap: 4px; max-height: 220px; overflow: auto; margin-bottom: 8px; }
 .field-inline { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 13px; color: var(--text-2); }
 .field-inline select { width: auto; }
+.notify-flows { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 4px 12px; }

@@ -52,6 +52,7 @@ steps:
 | `set` | 设置变量，可以引用前面的结果 | `vars` |
 | `loop` | 对列表的每一项运行一个步骤（`do`），最多 200 项；输出 `items`、`count`、`failed` | `items`、`max_items`、`do` |
 | `condition` | 按条件走 `then` 或 `else` | `if`、`then`、`else` |
+| `notify` | 发消息到通知渠道（企业微信、钉钉、飞书群机器人或 Webhook，在「成员 → 消息通知」里配置）；正文支持 Markdown，过长会截断 | `channel`（渠道 ID）、`title`、`message` |
 | `approval` | 停下来等人工审批 | `message` |
 | `end` | 结束流程并给出输出 | `output` |
 
@@ -80,6 +81,18 @@ curl -X POST "https://agent.example.com/api/hooks/order-sync?workspace=default" 
 ```
 
 请求体就是流程输入，可以为空。也可以用 `Authorization: Bearer whk_...`。全局的 `HOOK_TOKEN` 仍然可用，能触发所有流程。关闭 Webhook 后令牌立即失效。
+
+## 消息通知
+
+空间管理员在「成员 → 消息通知」里添加渠道（企业微信、钉钉、飞书群机器人或通用 Webhook），选择推送哪些事件：
+
+- **等待审批**：带审批说明和平台链接，审批人不用一直盯着页面；
+- **运行失败**：带失败原因；
+- **运行完成**：带流程结果，适合把定时日报直接推到群里。
+
+可以只推送指定的流程。试运行和单步调试不推送。机器人地址和签名密钥用平台主密钥加密保存，页面上只显示末尾几位；「发测试消息」可以确认地址、加签和关键词设置是否正确，最近一次发送的结果显示在列表里。
+
+通用 Webhook 收到的是 JSON：`title`、`text`、`link`、`event`（approval / failed / succeeded / test）、`workspace`、`workflow`、`runId`；设置了签名密钥时，请求头 `X-Dapeng-Signature: sha256=<hex>` 是对请求体的 HMAC-SHA256。
 
 ## 服务重启
 

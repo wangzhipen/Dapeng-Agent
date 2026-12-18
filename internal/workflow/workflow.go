@@ -105,7 +105,10 @@ type Step struct {
 	Then        string         `yaml:"then,omitempty" json:"then,omitempty"`
 	Else        string         `yaml:"else,omitempty" json:"else,omitempty"`
 	Message     string         `yaml:"message,omitempty" json:"message,omitempty"`
-	Next        string         `yaml:"next,omitempty" json:"next,omitempty"`
+	// notify 节点：发到哪个通知渠道（渠道 ID）、标题；正文用 message
+	Channel string `yaml:"channel,omitempty" json:"channel,omitempty"`
+	Title   string `yaml:"title,omitempty" json:"title,omitempty"`
+	Next    string `yaml:"next,omitempty" json:"next,omitempty"`
 
 	// http 节点
 	Method  string            `yaml:"method,omitempty" json:"method,omitempty"`
@@ -180,6 +183,12 @@ type Engine struct {
 	Traces  *trace.Store
 	// MaxSteps 防止条件跳转造成死循环。
 	MaxSteps int
+
+	// OnEvent 在运行等待审批（approval）、失败（failed）、完成（succeeded）时调用，用来推送通知。
+	// 试运行和单步调试不触发。调用方不能阻塞。
+	OnEvent func(event string, run Run, d Definition)
+	// Notify 是 notify 节点发送消息的实现；为空时 notify 节点会失败。
+	Notify func(ctx context.Context, channel, title, text string, run Run) error
 
 	// HTTP 是 http 节点用的客户端，默认带超时和禁止访问云元数据地址。
 	HTTP *http.Client
@@ -310,6 +319,13 @@ func validateStep(s Step) error {
 			return bad("缺少 if/then")
 		}
 	case "approval", "end":
+	case "notify":
+		if strings.TrimSpace(s.Channel) == "" {
+			return bad("缺少 channel（发到哪个通知渠道）")
+		}
+		if strings.TrimSpace(s.Message) == "" {
+			return bad("缺少 message（消息内容）")
+		}
 	case "http":
 		if strings.TrimSpace(s.URL) == "" {
 			return bad("缺少 url")
@@ -734,6 +750,16 @@ func (e *Engine) wait(run *Run, res StepResult, msg string) {
 	run.Status = "waiting_approval"
 	run.Approval = msg
 	e.record(run)
+	e.emit("approval", run)
+}
+
+// emit 触发 OnEvent（试运行、单步调试不触发）。
+func (e *Engine) emit(event string, run *Run) {
+	if e.OnEvent == nil || run.ID == "" || run.Test {
+		return
+	}
+	d, _ := e.defFor(run)
+	e.OnEvent(event, *copyRun(run), d)
 }
 
 func (e *Engine) runTool(ctx context.Context, d Definition, run *Run, step Step, approved bool) {
@@ -842,6 +868,21 @@ func (e *Engine) execSimple(ctx context.Context, run *Run, step Step) (in any, o
 		}
 		res.Input = step.Vars
 		out = normalizeJSON(vals)
+	case "notify":
+		title := strings.TrimSpace(asString(e.resolve(step.Title, run)))
+		text := asString(e.resolve(step.Message, run))
+		res.Input = map[string]any{"channel": step.Channel, "title": title, "text": truncate(text, 500)}
+		if e.Notify == nil {
+			err = errors.New("没有配置通知功能")
+			break
+		}
+		if strings.TrimSpace(text) == "" {
+			err = errors.New("消息内容为空")
+			break
+		}
+		if err = e.Notify(ctx, step.Channel, title, text, *run); err == nil {
+			out = map[string]any{"sent": true, "channel": step.Channel}
+		}
 	case "agent":
 		if e.Agent == nil {
 			err = errors.New("未配置智能体运行时")
@@ -905,6 +946,10 @@ func (e *Engine) finish(run *Run, status, errText string) {
 	now := time.Now().UTC()
 	run.Status, run.Error, run.FinishedAt, run.Current, run.Approval = status, errText, &now, "", ""
 	e.record(run)
+	switch status {
+	case "failed", "succeeded":
+		e.emit(status, run)
+	}
 }
 
 // record 把工作流运行也写入 trace，统一在“运行记录”里查看。

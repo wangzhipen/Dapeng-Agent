@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api, ApiError, fmtTime, roleName, type MemberInfo, type Role } from '../api'
 import { useSession } from '../session'
 import { Empty, Icon, Loading } from '../ui'
+import NotifyChannelsCard from './NotifyChannels'
 import WorkspaceModelCard from './WorkspaceModel'
 
 export default function MembersPage() {
@@ -120,6 +121,7 @@ export default function MembersPage() {
           </table>
         )}
       </section>
+      {isAdmin && <NotifyChannelsCard />}
       {isAdmin && <WorkspaceModelCard />}
     </div>
   )
