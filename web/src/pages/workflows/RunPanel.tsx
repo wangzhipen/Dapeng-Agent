@@ -155,6 +155,9 @@ export function RunView({
               <small className="muted">{meta(running.type).label} · <Elapsed since={run.steps.length ? undefined : run.createdAt} /></small>
               <span className="status running">运行中</span>
             </div>
+            {run.partial && (
+              <pre className="wf-partial" aria-live="polite">{run.partial}<span className="wf-caret" aria-hidden="true" /></pre>
+            )}
           </li>
         )}
       </ol>

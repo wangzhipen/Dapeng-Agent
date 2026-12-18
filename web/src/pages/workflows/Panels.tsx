@@ -217,7 +217,7 @@ export function TriggersTab({
           </Field>
         )}
         {kind === 'custom' && (
-          <Field label="规则" hint="支持 @every 30m、@daily 09:00、@weekdays 18:00">
+          <Field label="规则" hint="支持 @every 30m、@daily 09:00、@weekdays 18:00，或 5 段 cron 表达式：分 时 日 月 周，例如 0 9 * * 1-5（工作日 9 点）、*/15 8-18 * * *">
             <input className="mono" value={value} readOnly={!canEdit} onChange={(e) => apply('custom', e.target.value)} />
           </Field>
         )}

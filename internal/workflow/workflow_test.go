@@ -7,11 +7,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/wangzhipen/Dapeng-Agent/internal/llm"
+	"github.com/wangzhipen/Dapeng-Agent/internal/prompt"
 	"github.com/wangzhipen/Dapeng-Agent/internal/store"
 )
 
@@ -350,4 +353,45 @@ func TestAsyncRunAndApprove(t *testing.T) {
 	if hits != 1 || asString(done.Output) != "200" {
 		t.Fatalf("审批后应发送一次：hits=%d output=%v", hits, done.Output)
 	}
+}
+
+// 大模型节点边生成边把文字写到运行状态上，轮询的页面能看到；完成后清空。
+func TestLLMNodeStreamsPartial(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "p.yaml"), []byte("id: p\nversions:\n  - {version: v1, system: 你是助手, user: \"{{q}}\"}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ps, err := prompt.Load(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newTestEngine(t)
+	e.Prompts, e.Model = ps, &llm.Mock{Delay: 15 * time.Millisecond}
+	d := Definition{ID: "stream", Steps: []Step{
+		{ID: "gen", Type: "llm", Prompt: "p", Vars: map[string]any{"q": "写一段关于出差报销流程的说明，越详细越好"}},
+		{ID: "fin", Type: "end", Output: "{{steps.gen}}"},
+	}}
+	run, err := e.TestRunWith(context.Background(), d, nil, "test", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var partial string
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		r, _ := e.Get(run.ID)
+		if r.Partial != "" && partial == "" {
+			partial = r.Partial
+		}
+		if r.Status != "running" {
+			if r.Status != "succeeded" || r.Partial != "" {
+				t.Fatalf("结束后应成功并清空流式文字：%s %q %s", r.Status, r.Partial, r.Error)
+			}
+			if partial == "" || !strings.HasPrefix(asString(r.Output), partial) {
+				t.Fatalf("运行中应能看到已生成的文字：partial=%q output=%v", partial, r.Output)
+			}
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("运行没有结束")
 }

@@ -497,6 +497,7 @@ export interface WorkflowRun {
   trigger: string
   approval?: string
   current?: string
+  partial?: string
   createdAt: string
   finishedAt?: string
   version?: number

@@ -143,18 +143,20 @@ type StepResult struct {
 
 // Run 是一次工作流运行。
 type Run struct {
-	ID         string            `json:"id"`
-	Workflow   string            `json:"workflow"`
-	Status     string            `json:"status"` // running | waiting_approval | succeeded | failed | rejected
-	Inputs     map[string]string `json:"inputs"`
-	Steps      []StepResult      `json:"steps"`
-	Output     any               `json:"output,omitempty"`
-	Error      string            `json:"error,omitempty"`
-	Trigger    string            `json:"trigger"` // manual | webhook | schedule
-	Current    string            `json:"current,omitempty"`
-	Approval   string            `json:"approval,omitempty"` // 等待审批时展示的说明
-	CreatedAt  time.Time         `json:"createdAt"`
-	FinishedAt *time.Time        `json:"finishedAt,omitempty"`
+	ID       string            `json:"id"`
+	Workflow string            `json:"workflow"`
+	Status   string            `json:"status"` // running | waiting_approval | succeeded | failed | rejected
+	Inputs   map[string]string `json:"inputs"`
+	Steps    []StepResult      `json:"steps"`
+	Output   any               `json:"output,omitempty"`
+	Error    string            `json:"error,omitempty"`
+	Trigger  string            `json:"trigger"` // manual | webhook | schedule
+	Current  string            `json:"current,omitempty"`
+	// Partial 是正在运行的大模型节点已经生成的文字（流式输出），步骤完成后清空。
+	Partial    string     `json:"partial,omitempty"`
+	Approval   string     `json:"approval,omitempty"` // 等待审批时展示的说明
+	CreatedAt  time.Time  `json:"createdAt"`
+	FinishedAt *time.Time `json:"finishedAt,omitempty"`
 	// Version 是运行时使用的流程版本。
 	Version int `json:"version,omitempty"`
 	// Test 表示从编辑器里试运行的草稿，Definition 保存了当时的草稿，审批后按它继续。
@@ -817,7 +819,7 @@ func (e *Engine) execSimple(ctx context.Context, run *Run, step Step) (in any, o
 		system, user, err = e.Prompts.Render(step.Prompt, "", vars)
 		if err == nil {
 			var resp llm.Response
-			resp, err = e.Model.Chat(ctx, llm.Request{Messages: []llm.Message{{Role: "system", Content: system}, {Role: "user", Content: user}}, JSON: step.JSON, Temperature: 0.2}, nil)
+			resp, err = e.Model.Chat(ctx, llm.Request{Messages: []llm.Message{{Role: "system", Content: system}, {Role: "user", Content: user}}, JSON: step.JSON, Temperature: 0.2}, e.streamTo(run, step.ID))
 			if err == nil {
 				out = resp.Content
 				if step.JSON {
@@ -856,6 +858,29 @@ func (e *Engine) execSimple(ctx context.Context, run *Run, step Step) (in any, o
 		err = fmt.Errorf("步骤类型 %s 不能单独运行", step.Type)
 	}
 	return
+}
+
+// streamTo 把大模型节点生成中的文字写到已发布的运行记录上（不落库），轮询运行状态的页面可以边生成边看。
+// 每 300ms 最多更新一次。单步调试（没有运行 ID）时不需要。
+func (e *Engine) streamTo(run *Run, stepID string) func(string) {
+	if run.ID == "" {
+		return nil
+	}
+	var buf strings.Builder
+	var last time.Time
+	return func(delta string) {
+		buf.WriteString(delta)
+		if time.Since(last) < 300*time.Millisecond {
+			return
+		}
+		last = time.Now()
+		text := buf.String()
+		e.mu.Lock()
+		if r, ok := e.runs[run.ID]; ok && r.Status == "running" && r.Current == stepID {
+			r.Partial = text
+		}
+		e.mu.Unlock()
+	}
 }
 
 func (e *Engine) stepDone(d Definition, run *Run, step Step, res StepResult, out any) {

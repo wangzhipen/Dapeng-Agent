@@ -750,3 +750,7 @@ label.search input:focus { box-shadow: none; }
 @media (pointer: coarse) { .msg-edit { opacity: 0.7; } }
 .msg.user .bubble.edit-bubble { background: var(--panel); color: var(--text); border-color: var(--border-strong); display: flex; flex-direction: column; gap: 8px; min-width: min(520px, 80vw); }
 .edit-bubble textarea { width: 100%; resize: vertical; font: inherit; }
+
+/* 工作流大模型节点的流式输出 */
+.wf-partial { white-space: pre-wrap; font-size: 13px; max-height: 220px; overflow: auto; background: var(--panel); border-radius: 6px; padding: 8px 10px; margin: 6px 0 0 18px; }
+.wf-caret { display: inline-block; width: 7px; height: 1em; background: var(--primary); vertical-align: text-bottom; margin-left: 2px; animation: wf-pulse 1s ease-in-out infinite; }

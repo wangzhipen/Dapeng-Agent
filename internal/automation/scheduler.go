@@ -1,4 +1,4 @@
-// Package automation 让工作流自动运行：定时触发（@every 30m、@daily 09:00、@weekdays 18:00），
+// Package automation 让工作流自动运行：定时触发（@every 30m、@daily 09:00、@weekdays 18:00、cron 表达式），
 // 以及通过 Webhook 由业务系统事件触发（见 server 的 /api/hooks/{workflow}）。
 package automation
 
@@ -22,13 +22,31 @@ type Schedule struct {
 	Minute   int
 	Weekdays bool // 仅工作日
 	Daily    bool
+	cron     *cronSpec
 }
 
-// Parse 解析定时规则。
+// Parse 解析定时规则：
+//   - @every 30m / @daily 09:00 / @weekdays 18:00 / @hourly
+//   - 标准 5 段 cron 表达式「分 时 日 月 周」，支持 * , - /，周日可写 0 或 7，例如
+//     "0 9 * * 1-5"（工作日 9 点）、"*/15 8-18 * * *"（白天每 15 分钟）、"30 2 1 * *"（每月 1 号 2:30）
 func Parse(spec string) (Schedule, error) {
 	f := strings.Fields(strings.TrimSpace(spec))
+	if len(f) == 5 {
+		c, err := parseCron(f)
+		if err != nil {
+			return Schedule{}, fmt.Errorf("cron 表达式 %q 不合法：%w", spec, err)
+		}
+		if c.next(time.Now()).IsZero() {
+			return Schedule{}, fmt.Errorf("cron 表达式 %q 永远不会触发（例如 2 月 30 日）", spec)
+		}
+		return Schedule{cron: c}, nil
+	}
+	if len(f) == 1 && f[0] == "@hourly" {
+		c, _ := parseCron([]string{"0", "*", "*", "*", "*"})
+		return Schedule{cron: c}, nil
+	}
 	if len(f) != 2 {
-		return Schedule{}, fmt.Errorf("定时规则 %q 应为 \"@every 30m\"、\"@daily 09:00\" 或 \"@weekdays 18:00\"", spec)
+		return Schedule{}, fmt.Errorf("定时规则 %q 应为 \"@every 30m\"、\"@daily 09:00\"、\"@weekdays 18:00\" 或 5 段 cron 表达式（分 时 日 月 周，例如 \"0 9 * * 1-5\"）", spec)
 	}
 	switch f[0] {
 	case "@every":
@@ -52,8 +70,11 @@ func Parse(spec string) (Schedule, error) {
 	return Schedule{}, fmt.Errorf("不支持的定时规则 %q", spec)
 }
 
-// Next 返回 after 之后的下一次触发时间。
+// Next 返回 after 之后的下一次触发时间；cron 表达式在 5 年内都匹配不到（例如 2 月 30 日）时返回零值。
 func (s Schedule) Next(after time.Time) time.Time {
+	if s.cron != nil {
+		return s.cron.next(after)
+	}
 	if s.Every > 0 {
 		return after.Truncate(s.Every).Add(s.Every)
 	}
@@ -62,6 +83,122 @@ func (s Schedule) Next(after time.Time) time.Time {
 		t = t.AddDate(0, 0, 1)
 	}
 	return t
+}
+
+// cronSpec 是 5 段 cron 表达式，每段用位图表示允许的取值。
+type cronSpec struct {
+	minute, hour, dom, month, dow uint64
+	domAny, dowAny                bool
+}
+
+func parseCron(f []string) (*cronSpec, error) {
+	var c cronSpec
+	var err error
+	fields := []struct {
+		name     string
+		min, max int
+		dst      *uint64
+		any      *bool
+	}{
+		{"分钟", 0, 59, &c.minute, nil},
+		{"小时", 0, 23, &c.hour, nil},
+		{"日", 1, 31, &c.dom, &c.domAny},
+		{"月", 1, 12, &c.month, nil},
+		{"星期", 0, 7, &c.dow, &c.dowAny},
+	}
+	for i, fd := range fields {
+		if *fd.dst, err = parseCronField(f[i], fd.min, fd.max); err != nil {
+			return nil, fmt.Errorf("%s段 %q：%w", fd.name, f[i], err)
+		}
+		if fd.any != nil {
+			*fd.any = f[i] == "*" || f[i] == "?"
+		}
+	}
+	if c.dow&(1<<7) != 0 { // 7 也表示周日
+		c.dow |= 1
+	}
+	return &c, nil
+}
+
+func parseCronField(s string, min, max int) (uint64, error) {
+	var bits uint64
+	for _, part := range strings.Split(s, ",") {
+		step := 1
+		if i := strings.Index(part, "/"); i >= 0 {
+			n, err := strconv.Atoi(part[i+1:])
+			if err != nil || n <= 0 {
+				return 0, fmt.Errorf("步长 %q 不合法", part[i+1:])
+			}
+			step, part = n, part[:i]
+		}
+		lo, hi := min, max
+		switch {
+		case part == "*" || part == "?":
+		case strings.Contains(part, "-"):
+			ab := strings.SplitN(part, "-", 2)
+			a, err1 := strconv.Atoi(ab[0])
+			b, err2 := strconv.Atoi(ab[1])
+			if err1 != nil || err2 != nil || a > b {
+				return 0, fmt.Errorf("范围 %q 不合法", part)
+			}
+			lo, hi = a, b
+		default:
+			n, err := strconv.Atoi(part)
+			if err != nil {
+				return 0, fmt.Errorf("%q 不是数字", part)
+			}
+			lo, hi = n, n
+			if step > 1 { // 例如 5/15：从 5 开始每 15 个
+				hi = max
+			}
+		}
+		if lo < min || hi > max {
+			return 0, fmt.Errorf("取值应在 %d~%d 之间", min, max)
+		}
+		for v := lo; v <= hi; v += step {
+			bits |= 1 << uint(v)
+		}
+	}
+	return bits, nil
+}
+
+func (c *cronSpec) dayMatches(t time.Time) bool {
+	dom := c.dom&(1<<uint(t.Day())) != 0
+	dow := c.dow&(1<<uint(t.Weekday())) != 0
+	switch {
+	case c.domAny && c.dowAny:
+		return true
+	case c.domAny:
+		return dow
+	case c.dowAny:
+		return dom
+	}
+	return dom || dow // 日和星期都限定时满足其一即可（与标准 cron 一致）
+}
+
+func (c *cronSpec) next(after time.Time) time.Time {
+	t := after.Truncate(time.Minute).Add(time.Minute)
+	limit := after.AddDate(5, 0, 0)
+	for t.Before(limit) {
+		if c.month&(1<<uint(t.Month())) == 0 {
+			t = time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, t.Location())
+			continue
+		}
+		if !c.dayMatches(t) {
+			t = time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, t.Location())
+			continue
+		}
+		if c.hour&(1<<uint(t.Hour())) == 0 {
+			t = time.Date(t.Year(), t.Month(), t.Day(), t.Hour()+1, 0, 0, 0, t.Location())
+			continue
+		}
+		if c.minute&(1<<uint(t.Minute())) == 0 {
+			t = t.Add(time.Minute)
+			continue
+		}
+		return t
+	}
+	return time.Time{}
 }
 
 // Job 是一个定时任务。
