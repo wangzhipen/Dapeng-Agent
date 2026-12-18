@@ -3,6 +3,8 @@ package prompt
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -91,5 +93,24 @@ func TestLoadRenamesClashingCustomVersion(t *testing.T) {
 	}
 	if b, _ := s.Get("assistant", "v2"); b.System == "用户自己写的" {
 		t.Fatal("内置 v2 被覆盖了")
+	}
+}
+
+func TestBuiltinAndRecommended(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.yaml"), []byte("id: a\nactive: v2\nversions:\n  - {version: v1, system: one}\n  - {version: v2, system: two}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Load(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddVersion("a", Version{Version: "v3", System: "three", Builtin: true}); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.SetActive("a", "v1")
+	tpl := s.List()[0]
+	if tpl.Recommended != "v2" || tpl.Active != "v1" || !tpl.Versions[0].Builtin || !tpl.Versions[1].Builtin || tpl.Versions[2].Builtin {
+		t.Fatalf("内置版本和推荐版本：%+v", tpl)
 	}
 }

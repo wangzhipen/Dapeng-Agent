@@ -394,6 +394,7 @@ export interface PromptVersion {
   system: string
   user?: string
   createdAt?: string
+  builtin?: boolean
 }
 export interface PromptTemplate {
   id: string
@@ -401,6 +402,7 @@ export interface PromptTemplate {
   description: string
   active: string
   versions: PromptVersion[]
+  recommended?: string
 }
 export interface WorkflowInput {
   name: string

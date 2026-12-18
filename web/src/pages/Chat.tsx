@@ -60,6 +60,8 @@ export default function ChatPage() {
   const [prompts, setPrompts] = useState<PromptTemplate[]>([])
   const [version, setVersion] = useState('')
   const [msgs, setMsgs] = useState<Msg[]>([])
+  // 正在修改的历史问题（下标）和修改后的文字
+  const [editing, setEditing] = useState<{ i: number; text: string } | null>(null)
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const endRef = useRef<HTMLDivElement>(null)
@@ -221,6 +223,16 @@ export default function ChatPage() {
     send(msgs[i].content, msgs.slice(0, i))
   }
 
+  // 修改之前的问题并从那里重新回答：这个问题之后的对话会被新的回答替换
+  const resend = () => {
+    if (!editing || busy) return
+    const text = editing.text.trim()
+    if (!text) return
+    const base = msgs.slice(0, editing.i)
+    setEditing(null)
+    send(text, base)
+  }
+
   const copy = async (m: Msg) => {
     try {
       await navigator.clipboard.writeText(m.content)
@@ -303,7 +315,37 @@ export default function ChatPage() {
                   ))}
                 </div>
               )}
-              {(m.content || m.role === 'user') && (m.role === 'user' ? <div className="bubble">{m.content}</div> : <Markdown className="bubble" text={m.content} />)}
+              {m.role === 'user' && editing?.i === i ? (
+                <div className="bubble edit-bubble">
+                  <textarea
+                    autoFocus
+                    value={editing.text}
+                    rows={Math.min(6, Math.max(2, editing.text.split('\n').length))}
+                    aria-label="修改问题"
+                    onChange={(e) => setEditing({ i, text: e.target.value })}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault()
+                        resend()
+                      } else if (e.key === 'Escape') setEditing(null)
+                    }}
+                  />
+                  <div className="row gap">
+                    <button className="primary" onClick={resend} disabled={busy || !editing.text.trim()}>发送</button>
+                    <button className="ghost" onClick={() => setEditing(null)}>取消</button>
+                    {i < msgs.length - 2 && <small className="muted">这个问题之后的 {msgs.length - i - 1} 条消息会被新的回答替换</small>}
+                  </div>
+                </div>
+              ) : (m.content || m.role === 'user') && (m.role === 'user' ? (
+                <div className="user-wrap">
+                  {!busy && !editing && (
+                    <button className="link msg-edit" onClick={() => setEditing({ i, text: m.content })} title="修改这个问题，从这里重新回答">
+                      <Icon name="edit" size={13} /> 编辑
+                    </button>
+                  )}
+                  <div className="bubble">{m.content}</div>
+                </div>
+              ) : <Markdown className="bubble" text={m.content} />)}
               {m.role === 'assistant' && !m.content && !m.error && !m.pending && busy && i === msgs.length - 1 && (
                 <div className="bubble muted">思考中…</div>
               )}

@@ -742,3 +742,11 @@ label.search input:focus { box-shadow: none; }
 .fb-item { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
 .fb-answer { white-space: pre-wrap; font-size: 13px; max-height: 240px; overflow: auto; background: var(--panel); padding: 8px; border-radius: 6px; margin: 4px 0 0; }
 .fb-form { border-top: 1px dashed var(--border); padding-top: 8px; }
+
+/* 修改历史问题 */
+.user-wrap { display: flex; align-items: flex-start; gap: 6px; justify-content: flex-end; }
+.msg-edit { opacity: 0; transition: opacity 0.15s; font-size: 12px; margin-top: 8px; white-space: nowrap; }
+.msg.user:hover .msg-edit, .msg-edit:focus-visible { opacity: 1; }
+@media (pointer: coarse) { .msg-edit { opacity: 0.7; } }
+.msg.user .bubble.edit-bubble { background: var(--panel); color: var(--text); border-color: var(--border-strong); display: flex; flex-direction: column; gap: 8px; min-width: min(520px, 80vw); }
+.edit-bubble textarea { width: 100%; resize: vertical; font: inherit; }

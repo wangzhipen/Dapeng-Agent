@@ -94,6 +94,22 @@ export default function PromptsPage() {
               {canEdit && <button onClick={startNew}>基于当前版本新建</button>}
             </div>
             {msg && <p className="notice">{msg}</p>}
+            {(() => {
+              // 升级后仓库带来了更新的内置版本，而这里还在用旧的内置版本：提示先评测再切换
+              const idx = (ver: string) => tpl.versions.findIndex((x) => x.version === ver)
+              const cur = tpl.versions[idx(tpl.active)]
+              const rec = tpl.recommended
+              if (!rec || rec === tpl.active || !cur?.builtin || idx(rec) <= idx(tpl.active)) return null
+              return (
+                <div className="notice row between">
+                  <span>有更新的内置版本 <b>{rec}</b>，当前生效的是旧的内置版本 {tpl.active}。建议先到「评测与调优」对比两个版本，分数不降再切换。</span>
+                  <span className="row gap">
+                    <button className="link" onClick={() => { setVer(rec); setDiffFrom(tpl.active) }}>查看差异</button>
+                    {canEdit && <button onClick={() => activate(rec)}>切换到 {rec}</button>}
+                  </span>
+                </div>
+              )
+            })()}
             {!editing && (
               <>
                 <div className="tabs">

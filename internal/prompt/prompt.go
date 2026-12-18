@@ -26,6 +26,8 @@ type Version struct {
 	System    string    `yaml:"system" json:"system"`
 	User      string    `yaml:"user,omitempty" json:"user,omitempty"`
 	CreatedAt time.Time `yaml:"created_at,omitempty" json:"createdAt,omitempty"`
+	// Builtin 表示仓库自带的版本（不是运行中新建的）。
+	Builtin bool `yaml:"-" json:"builtin,omitempty"`
 }
 
 // Template 是一个提示词及其全部版本。
@@ -35,6 +37,9 @@ type Template struct {
 	Description string    `yaml:"description" json:"description"`
 	Active      string    `yaml:"active" json:"active"`
 	Versions    []Version `yaml:"versions" json:"versions"`
+	// Recommended 是仓库推荐的生效版本（YAML 里的 active）。升级后仓库带来了更新的内置版本、
+	// 而这个空间还在用旧的内置版本时，界面据此提示可以评测后切换。
+	Recommended string `yaml:"-" json:"recommended,omitempty"`
 }
 
 // Variables 返回模板中用到的 {{变量}}。
@@ -93,6 +98,10 @@ func Load(dir string, col *store.Collection) (*Store, error) {
 		if t.Active == "" {
 			t.Active = t.Versions[len(t.Versions)-1].Version
 		}
+		for i := range t.Versions {
+			t.Versions[i].Builtin = true
+		}
+		t.Recommended = t.Active
 		s.items[t.ID] = &t
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -216,6 +225,7 @@ func (s *Store) AddVersion(id string, v Version) error {
 		return fmt.Errorf("%w: 版本 %s 已存在", ErrInvalid, v.Version)
 	}
 	v.CreatedAt = time.Now().UTC()
+	v.Builtin = false
 	t.Versions = append(t.Versions, v)
 	return s.saveLocked()
 }
