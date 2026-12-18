@@ -49,6 +49,11 @@ func TestUnverifiedNumbers(t *testing.T) {
 	if strings.Join(got, ",") != "1500,30" {
 		t.Fatalf("应只列出资料里没有的数字（序号、引用编号不算，1,000.00 = 1000）：%v", got)
 	}
+	// 写出来的算式：左边有出处且算对了，结果算有出处；算错了照样提示
+	calc := "上海 3 晚：500 × 3 = 1500 元；合计 1500 + 1,000 = 2500 元；另 500*3=1600"
+	if got := UnverifiedNumbers(calc, msgs, cites); strings.Join(got, ",") != "1600" {
+		t.Fatalf("算对的结果不应提示、算错的应提示：%v", got)
+	}
 	if UnverifiedNumbers("没有找到相关资料", msgs, cites) != nil {
 		t.Fatal("没有数字时返回 nil")
 	}

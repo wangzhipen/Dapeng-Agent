@@ -1,15 +1,20 @@
 package agent
 
 import (
+	"math"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/wangzhipen/Dapeng-Agent/internal/llm"
 	"github.com/wangzhipen/Dapeng-Agent/internal/rag"
+	"github.com/wangzhipen/Dapeng-Agent/internal/tools"
 )
 
 var (
-	reNumber   = regexp.MustCompile(`\d+(?:[.,]\d+)*`)
+	reNumber = regexp.MustCompile(`\d+(?:[.,]\d+)*`)
+	// reCalc 匹配回答里写出来的算式，例如「500 × 3 = 1500」「1500 + 800 = 2300」
+	reCalc     = regexp.MustCompile(`((?:\(?\s*\d+(?:[.,]\d+)*\s*\)?\s*[+\-−×xX*/÷]\s*)+\(?\s*\d+(?:[.,]\d+)*\s*\)?)\s*[=＝]\s*(\d+(?:[.,]\d+)*)`)
 	reCiteMark = regexp.MustCompile(`\[\d{1,2}\]`)
 	reListNum  = regexp.MustCompile(`(?m)^\s*(?:[-*]\s*)?\d{1,2}[.、)）]\s`)
 )
@@ -54,6 +59,23 @@ func UnverifiedNumbers(answer string, msgs []llm.Message, cites []rag.Hit) []str
 	}
 	for _, h := range cites {
 		add(h.Title + " " + h.Heading + " " + h.Text)
+	}
+	// 回答里写出来的算式：左边的数都有出处、并且算对了，结果也算有出处；算错的结果照样提示核对
+	for _, m := range reCalc.FindAllStringSubmatch(body, -1) {
+		lhs, rhs := m[1], numbersIn(m[2])
+		ok := len(rhs) == 1
+		for _, n := range numbersIn(lhs) {
+			ok = ok && known[n]
+		}
+		if !ok {
+			continue
+		}
+		expr := strings.NewReplacer("×", "*", "x", "*", "X", "*", "÷", "/", "−", "-", ",", "").Replace(lhs)
+		if v, err := tools.Eval(expr); err == nil {
+			if want, err := strconv.ParseFloat(rhs[0], 64); err == nil && math.Abs(v-want) < 0.01 {
+				known[rhs[0]] = true
+			}
+		}
 	}
 	var out []string
 	seen := map[string]bool{}
