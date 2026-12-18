@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/wangzhipen/Dapeng-Agent/internal/auth"
@@ -62,6 +63,36 @@ var pyOps = map[string]string{
 var pyClient = &http.Client{Timeout: 5 * time.Minute}
 
 // frameworksStatus 返回 agent-py 是否配置、是否在线以及它报告的框架版本。
+// pyProbe 缓存 agent-py 的在线状态，侧栏据此决定是否显示「LangChain · LlamaIndex」。
+type pyProbe struct {
+	mu     sync.Mutex
+	at     time.Time
+	online bool
+}
+
+// pyOnline 返回 agent-py 是否可用：没配置地址时为 false；否则最多一分钟探测一次 /healthz。
+func (s *Server) pyOnline(ctx context.Context) bool {
+	base := s.App.Cfg.PyAgentURL
+	if base == "" {
+		return false
+	}
+	s.py.mu.Lock()
+	defer s.py.mu.Unlock()
+	if !s.py.at.IsZero() && time.Since(s.py.at) < time.Minute {
+		return s.py.online
+	}
+	ctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, base+"/healthz", nil)
+	resp, err := pyClient.Do(req)
+	s.py.online = err == nil && resp.StatusCode == 200
+	if err == nil {
+		resp.Body.Close()
+	}
+	s.py.at = time.Now()
+	return s.py.online
+}
+
 func (s *Server) frameworksStatus(w http.ResponseWriter, r *http.Request, c *call) {
 	base := s.App.Cfg.PyAgentURL
 	if base == "" {

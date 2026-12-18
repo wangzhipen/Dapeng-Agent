@@ -78,14 +78,33 @@ export function OpsPanel() {
         ) : (
           <p className="muted">
             每 {hours(c.backupInterval)} 自动备份到 <code>{c.backupDir}</code>，保留最新 {c.backupKeep} 个。备份包含账号、工作空间、知识库和全部记录，
-            恢复时需要同一个 SECRET_KEY；请把备份目录同步到另一台机器或对象存储。
+            恢复时需要同一个 SECRET_KEY。
           </p>
+        )}
+        {pg && c.backupDir && (
+          c.offsiteAt ? (
+            <p className="muted">
+              异地备份：每次备份后再传一份到 <code>{c.offsiteAt}</code>，保留最新 {c.offsiteKeep} 个。
+            </p>
+          ) : (
+            <p className="notice warn">
+              还没有配置异地备份，备份和数据在同一台服务器上，服务器损坏时会一起丢失。
+              在 .env 里填 BACKUP_S3_ENDPOINT、BACKUP_S3_BUCKET 和访问密钥后重启即可（支持 OBS、OSS、COS、MinIO、S3）。
+            </p>
+          )
         )}
         {st.lastBackup && (
           <p className={st.lastBackup.ok ? '' : 'error'}>
             最近一次：{fmtTime(st.lastBackup.at)} {st.lastBackup.ok ? '成功' : `失败：${st.lastBackup.error}`}
+            {st.lastBackup.offsite && (
+              <span className={st.lastBackup.offsite.ok ? 'muted' : 'error'}>
+                {' · '}
+                {st.lastBackup.offsite.ok ? '已传到对象存储' : `上传对象存储失败：${st.lastBackup.offsite.error}`}
+              </span>
+            )}
           </p>
         )}
+        {st.offsiteError && <p className="error">读取对象存储里的备份失败：{st.offsiteError}</p>}
         {st.backups && st.backups.length > 0 && (
           <table>
             <thead>
@@ -101,6 +120,25 @@ export function OpsPanel() {
               ))}
             </tbody>
           </table>
+        )}
+        {st.offsite && st.offsite.length > 0 && (
+          <>
+            <h4>对象存储里的备份（{st.offsite.length}）</h4>
+            <table>
+              <thead>
+                <tr><th>文件</th><th>大小</th><th>时间</th></tr>
+              </thead>
+              <tbody>
+                {st.offsite.map((b) => (
+                  <tr key={b.name}>
+                    <td><code>{b.name}</code></td>
+                    <td>{fmtBytes(b.bytes)}</td>
+                    <td><small>{fmtTime(b.createdAt)}</small></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
         )}
       </section>
 

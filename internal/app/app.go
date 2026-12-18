@@ -400,6 +400,21 @@ func (a *App) Runtime(ctx context.Context, ws string) (*Runtime, error) {
 	return rt, nil
 }
 
+// ResumeWorkflows 续跑上次服务退出时还没跑完的工作流（所有已加载的工作空间）。只在服务启动时调用一次。
+func (a *App) ResumeWorkflows(ctx context.Context) {
+	a.mu.Lock()
+	rts := make(map[string]*Runtime, len(a.runtimes))
+	for ws, rt := range a.runtimes {
+		rts[ws] = rt
+	}
+	a.mu.Unlock()
+	for ws, rt := range rts {
+		if r := rt.Workflows.ResumeInterrupted(ctx); r.Resumed+r.Gated+r.Failed > 0 {
+			slog.Info("处理了服务重启前中断的工作流运行", "workspace", ws, "resumed", r.Resumed, "waitingApproval", r.Gated, "failed", r.Failed)
+		}
+	}
+}
+
 // DeleteWorkspace 删除工作空间及其全部数据（知识库、运行记录、提示词版本、审计日志）。
 func (a *App) DeleteWorkspace(ctx context.Context, ws string) error {
 	rt, err := a.Runtime(ctx, ws)

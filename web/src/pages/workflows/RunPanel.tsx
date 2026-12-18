@@ -120,6 +120,9 @@ export function RunView({
         </div>
         {run.status === 'running' && <Spinner />}
       </div>
+      {!!run.resumed && (
+        <small className="muted">服务重启时这次运行被中断过，已从中断的步骤接着执行（{run.resumed} 次），之前完成的步骤没有重复执行。</small>
+      )}
       {run.status === 'waiting_approval' && (
         <div className="confirm-card">
           <div className="confirm-title">待审批：{run.approval}</div>

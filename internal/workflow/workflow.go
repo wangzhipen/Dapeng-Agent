@@ -157,6 +157,8 @@ type Run struct {
 	Approval   string     `json:"approval,omitempty"` // 等待审批时展示的说明
 	CreatedAt  time.Time  `json:"createdAt"`
 	FinishedAt *time.Time `json:"finishedAt,omitempty"`
+	// Resumed 是服务重启后自动续跑的次数，页面上据此提示。
+	Resumed int `json:"resumed,omitempty"`
 	// Version 是运行时使用的流程版本。
 	Version int `json:"version,omitempty"`
 	// Test 表示从编辑器里试运行的草稿，Definition 保存了当时的草稿，审批后按它继续。
@@ -374,11 +376,9 @@ func NewEngine(defs map[string]Definition, col *store.Collection) (*Engine, erro
 	if err != nil {
 		return nil, err
 	}
+	// 上次退出时还在运行的记录保持原样，由服务启动完成后调用 ResumeInterrupted 续跑。
+	// 这里不能改它们：命令行工具（导入、评测等）也会创建引擎，服务可能正在执行这些运行。
 	for _, r := range runs {
-		if r.Status == "running" { // 上次退出时还没跑完的运行无法续上，标记为失败，避免一直显示“运行中”
-			r.Status, r.Error = "failed", "服务重启，运行被中断"
-			_ = col.Put(ctx, r.ID, r)
-		}
 		e.runs[r.ID] = r
 	}
 	return e, nil

@@ -153,7 +153,12 @@ function Shell({ me, reload }: { me: Me; reload: () => void }) {
   }, [workspace])
 
   const session: Session | null = workspace ? { me, workspace, role: workspace.role, reload } : null
-  const visible = PAGES.filter((p) => (p.super ? me.user.superAdmin : !p.min || atLeast(workspace?.role, p.min)))
+  const visible = PAGES.filter(
+    (p) =>
+      (p.super ? me.user.superAdmin : !p.min || atLeast(workspace?.role, p.min)) &&
+      // agent-py 没部署时不显示框架页面，免得点进去只看到连接失败；直接打开链接时仍然可以看到原因
+      (p.id !== 'frameworks' || info?.frameworks !== false || page === 'frameworks'),
+  )
   const active = page === 'account' || visible.some((p) => p.id === page) ? page : 'chat'
 
   if (!session) {

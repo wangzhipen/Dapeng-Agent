@@ -114,6 +114,8 @@ export interface Info {
   storage: string
   embedFallback?: boolean
   reindexing?: boolean
+  /** LangChain / LlamaIndex 服务（agent-py）是否在线；不在线时侧栏不显示这个页面 */
+  frameworks?: boolean
 }
 
 // ---- 平台配置 ----
@@ -498,6 +500,8 @@ export interface WorkflowRun {
   approval?: string
   current?: string
   partial?: string
+  /** 服务重启后自动续跑的次数 */
+  resumed?: number
   createdAt: string
   finishedAt?: string
   version?: number
@@ -750,9 +754,19 @@ export interface OpsStatus {
     rateLimitChat: number
     rateLimitApi: number
     rateLimitLogin: number
+    offsiteKeep: number
+    offsiteAt?: string
   }
   backups: { name: string; bytes: number; createdAt: string }[] | null
-  lastBackup?: { at: string; ok: boolean; error?: string; stats: { file?: string; bytes?: number; counts: Record<string, number>; took: number } }
+  offsite?: { name: string; bytes: number; createdAt: string }[]
+  offsiteError?: string
+  lastBackup?: {
+    at: string
+    ok: boolean
+    error?: string
+    stats: { file?: string; bytes?: number; counts: Record<string, number>; took: number }
+    offsite?: { ok: boolean; key?: string; error?: string; pruned?: number }
+  }
   backingUp: boolean
   lastPrune?: { at: string; deleted: Record<string, number>; error?: string }
   metricsEnabled: boolean

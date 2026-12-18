@@ -38,6 +38,7 @@ type Server struct {
 	mx     *metrics
 	lim    *limiter
 	oidc   *oidcProvider // 企业单点登录，未配置时为 nil
+	py     pyProbe       // agent-py 是否在线，缓存一分钟
 }
 
 // call 是一次已通过认证的请求的上下文。

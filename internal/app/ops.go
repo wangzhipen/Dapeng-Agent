@@ -32,6 +32,10 @@ type OpsConfig struct {
 	RateLogin int `json:"rateLimitLogin"` // 每个 IP 每分钟最多的登录尝试
 	// MetricsToken 是 /metrics（Prometheus）的访问令牌；留空时用 AUTH_TOKEN，两个都没设置时不开放 /metrics。
 	MetricsToken string `json:"-"`
+	// Offsite 配置完整时，每次备份完成后再传一份到对象存储（异地备份）。
+	Offsite     *backup.S3 `json:"-"`
+	OffsiteKeep int        `json:"offsiteKeep"`
+	OffsiteAt   string     `json:"offsiteAt,omitempty"` // 给页面看的位置，例如 s3://bucket/dapeng-agent/
 }
 
 func envInt(key string, def int) int {
@@ -52,6 +56,21 @@ func opsFromEnv() OpsConfig {
 		RateLogin:          envInt("RATE_LIMIT_LOGIN", 20),
 		MetricsToken:       env("METRICS_TOKEN", ""),
 	}
+	o.Offsite = &backup.S3{
+		Endpoint:    env("BACKUP_S3_ENDPOINT", ""),
+		Region:      env("BACKUP_S3_REGION", ""),
+		Bucket:      env("BACKUP_S3_BUCKET", ""),
+		Prefix:      env("BACKUP_S3_PREFIX", "dapeng-agent/"),
+		AccessKey:   env("BACKUP_S3_ACCESS_KEY", ""),
+		SecretKey:   env("BACKUP_S3_SECRET_KEY", ""),
+		VirtualHost: env("BACKUP_S3_VIRTUAL_HOST", "") == "true",
+	}
+	if o.Offsite.Enabled() {
+		o.OffsiteAt = o.Offsite.Where()
+	} else {
+		o.Offsite = nil
+	}
+	o.OffsiteKeep = envInt("BACKUP_S3_KEEP", 30)
 	o.BackupInterval = 24 * time.Hour
 	if d, err := time.ParseDuration(env("BACKUP_INTERVAL", "")); err == nil && d >= time.Minute {
 		o.BackupInterval = d
@@ -86,6 +105,16 @@ type BackupState struct {
 	OK    bool         `json:"ok"`
 	Error string       `json:"error,omitempty"`
 	Stats backup.Stats `json:"stats"`
+	// Offsite 是这次异地上传的结果；没有配置对象存储时为空。
+	Offsite *OffsiteState `json:"offsite,omitempty"`
+}
+
+// OffsiteState 是一次异地上传的结果。本地备份成功、上传失败时，本地备份照样可用。
+type OffsiteState struct {
+	OK     bool   `json:"ok"`
+	Key    string `json:"key,omitempty"`
+	Error  string `json:"error,omitempty"`
+	Pruned int    `json:"pruned,omitempty"`
 }
 
 // opsState 记录后台维护任务的情况，展示在运维页面上。
@@ -121,11 +150,31 @@ func (a *App) Backup(ctx context.Context) (backup.Stats, error) {
 		slog.Error("备份失败", "err", err)
 	} else {
 		slog.Info("备份完成", "file", st.File, "bytes", st.Bytes, "records", st.Counts["app_records"], "took", st.Took)
+		if s3 := a.Cfg.Ops.Offsite; s3 != nil {
+			state.Offsite = a.uploadOffsite(ctx, s3, st.File)
+		}
 	}
 	a.ops.mu.Lock()
 	a.ops.backingUp, a.ops.lastBackup = false, state
 	a.ops.mu.Unlock()
 	return st, err
+}
+
+// uploadOffsite 把刚写好的备份传到对象存储，并只保留最新的 OffsiteKeep 个。
+func (a *App) uploadOffsite(ctx context.Context, s3 *backup.S3, file string) *OffsiteState {
+	key, err := s3.Upload(ctx, file)
+	if err != nil {
+		slog.Error("异地备份上传失败", "err", err)
+		return &OffsiteState{Error: err.Error()}
+	}
+	res := &OffsiteState{OK: true, Key: key}
+	if n, err := s3.Prune(ctx, a.Cfg.Ops.OffsiteKeep); err != nil {
+		slog.Warn("清理旧的异地备份失败", "err", err)
+	} else {
+		res.Pruned = n
+	}
+	slog.Info("异地备份完成", "key", key, "pruned", res.Pruned)
+	return res
 }
 
 // PruneResult 是一次数据清理的结果。
@@ -223,6 +272,8 @@ type OpsStatus struct {
 	Migrations []store.Applied `json:"migrations"`
 	Config     OpsConfig       `json:"config"`
 	Backups    []backup.File   `json:"backups"`
+	Offsite    []backup.File   `json:"offsite,omitempty"`
+	OffsiteErr string          `json:"offsiteError,omitempty"`
 	LastBackup *BackupState    `json:"lastBackup,omitempty"`
 	BackingUp  bool            `json:"backingUp"`
 	LastPrune  *PruneResult    `json:"lastPrune,omitempty"`
@@ -237,6 +288,16 @@ func (a *App) Ops(ctx context.Context) OpsStatus {
 	}
 	if a.Cfg.Ops.BackupDir != "" {
 		st.Backups, _ = backup.List(a.Cfg.Ops.BackupDir)
+	}
+	if s3 := a.Cfg.Ops.Offsite; s3 != nil {
+		lctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		files, err := s3.List(lctx)
+		cancel()
+		if err != nil {
+			st.OffsiteErr = err.Error()
+		} else {
+			st.Offsite = files
+		}
 	}
 	a.ops.mu.Lock()
 	st.LastBackup, st.LastPrune, st.BackingUp = a.ops.lastBackup, a.ops.lastPrune, a.ops.backingUp

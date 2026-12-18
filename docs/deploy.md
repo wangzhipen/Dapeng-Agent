@@ -104,6 +104,22 @@ CI 里每次提交都会用上一个版本建库、写数据，再用新版本�
 
 **定时备份**：设置 `BACKUP_DIR` 后每 `BACKUP_INTERVAL`（默认 24h）备份一次，只保留最新的 `BACKUP_KEEP`（默认 7）份。docker compose 默认备份到数据卷里的 `/app/data/backups`；生产环境请把这个目录挂到宿主机，并同步到另一台机器或对象存储。
 
+**异地备份**：在 `.env` 里配置对象存储后，每次备份完成都会再传一份上去，服务器损坏时可以从对象存储取回备份恢复。支持 S3 兼容的对象存储：华为云 OBS、阿里云 OSS、腾讯云 COS、MinIO、AWS S3。
+
+```bash
+BACKUP_S3_ENDPOINT=https://obs.cn-north-4.myhuaweicloud.com
+BACKUP_S3_REGION=cn-north-4
+BACKUP_S3_BUCKET=my-backups
+BACKUP_S3_ACCESS_KEY=...
+BACKUP_S3_SECRET_KEY=...
+BACKUP_S3_VIRTUAL_HOST=true   # OBS / OSS / COS 填 true，MinIO 不填
+BACKUP_S3_KEEP=30             # 对象存储里保留的份数
+```
+
+- 建议单独建一个只能读写这个桶的访问密钥，并给桶开启版本控制或防删除策略。
+- 上传失败不影响本地备份，「平台管理 → 运维」会显示失败原因，日志里也有「异地备份上传失败」。
+- 恢复时先从对象存储下载备份文件，再按下面的步骤恢复。
+
 **手动备份**：
 
 ```bash

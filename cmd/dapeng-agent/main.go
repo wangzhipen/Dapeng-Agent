@@ -105,6 +105,7 @@ func serve(ctx context.Context) error {
 	}
 	a.Scheduler.Start(ctx)
 	a.StartMaintenance(ctx)
+	a.ResumeWorkflows(ctx)
 	srv := &http.Server{Addr: cfg.Addr, Handler: (&server.Server{App: a, Static: web.Dist()}).Handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()

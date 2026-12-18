@@ -761,3 +761,4 @@ label.search input:focus { box-shadow: none; }
 .auth-divider { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
 .auth-divider::before, .auth-divider::after { content: ''; flex: 1; border-top: 1px solid var(--border); }
 .wf-partial-wait { display: block; margin: 4px 0 0 18px; }
+.notice.warn { background: var(--warn-soft); color: var(--warn-text, var(--text)); }
