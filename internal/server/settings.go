@@ -16,19 +16,23 @@ import (
 // modelView 是返回给界面的模型配置：密钥只给“已设置（…尾号）”提示。
 type modelView struct {
 	settings.Model
-	APIKeyHint      string            `json:"apiKeyHint"`
-	EmbedAPIKeyHint string            `json:"embedApiKeyHint"`
-	RerankKeyHint   string            `json:"rerankApiKeyHint"`
-	Source          string            `json:"source"` // ui | env
-	Running         string            `json:"running"`
-	RunningEmbedder string            `json:"runningEmbedder"`
-	EmbedPending    bool              `json:"embedPending"`
-	Providers       map[string]string `json:"providers"`
+	APIKeyHint      string `json:"apiKeyHint"`
+	EmbedAPIKeyHint string `json:"embedApiKeyHint"`
+	RerankKeyHint   string `json:"rerankApiKeyHint"`
+	Source          string `json:"source"` // ui | env
+	Running         string `json:"running"`
+	RunningEmbedder string `json:"runningEmbedder"`
+	EmbedPending    bool   `json:"embedPending"`
+	// EmbedFallback 是启动时保存的向量模型不可用、临时退回哈希向量的原因
+	EmbedFallback string               `json:"embedFallback,omitempty"`
+	Reindex       *app.ReindexProgress `json:"reindex,omitempty"`
+	Providers     map[string]string    `json:"providers"`
 }
 
 func (s *Server) modelView() modelView {
 	a := s.App
 	m := a.ActiveModel()
+	emb := a.CurrentEmbedder()
 	return modelView{
 		Model:           m,
 		APIKeyHint:      secret.Hint(m.APIKey),
@@ -36,15 +40,17 @@ func (s *Server) modelView() modelView {
 		RerankKeyHint:   secret.Hint(m.RerankAPIKey),
 		Source:          a.ModelSource(),
 		Running:         a.Model.Name(),
-		RunningEmbedder: fmt.Sprintf("%s（%d 维）", a.Embedder.Name(), a.Embedder.Dimension()),
+		RunningEmbedder: fmt.Sprintf("%s（%d 维）", emb.Name(), emb.Dimension()),
 		EmbedPending:    a.EmbedderPending(),
+		EmbedFallback:   a.EmbedFallback(),
+		Reindex:         a.ReindexStatus(),
 		Providers:       settings.Providers,
 	}
 }
 
 func settingsErr(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, settings.ErrInvalid):
+	case errors.Is(err, settings.ErrInvalid), errors.Is(err, app.ErrEmbedder):
 		writeErr(w, 400, err)
 	case errors.Is(err, store.ErrNotFound), errors.Is(err, os.ErrNotExist):
 		writeErr(w, 404, errors.New("不存在"))
@@ -82,6 +88,17 @@ func (s *Server) saveModel(w http.ResponseWriter, r *http.Request, c *call) {
 func (s *Server) resetModel(w http.ResponseWriter, r *http.Request, c *call) {
 	err := s.App.ResetModel(r.Context())
 	c.audit(s, r, "settings.model_reset", "env", "改回使用环境变量", err)
+	if err != nil {
+		settingsErr(w, err)
+		return
+	}
+	writeJSON(w, 200, s.modelView())
+}
+
+// retryEmbedder 重新检查保存的向量模型，能用就切换过去（启动时退回了哈希向量的情况）。
+func (s *Server) retryEmbedder(w http.ResponseWriter, r *http.Request, c *call) {
+	err := s.App.RetryEmbedder(r.Context())
+	c.audit(s, r, "settings.embedder_retry", s.App.ActiveModel().EmbedModel, "", err)
 	if err != nil {
 		settingsErr(w, err)
 		return

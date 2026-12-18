@@ -41,6 +41,9 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request, c *call) {
 		"workspace":  c.WS,
 		"role":       c.Role,
 		"storage":    a.Store.Name(),
+		// 向量模型退回哈希向量的原因、换模型后的重建进度：侧栏据此提示
+		"embedFallback": a.EmbedFallback() != "",
+		"reindexing":    func() bool { p := a.ReindexStatus(); return p != nil && p.Running }(),
 	})
 }
 

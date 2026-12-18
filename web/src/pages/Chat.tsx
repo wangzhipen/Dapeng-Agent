@@ -19,6 +19,7 @@ interface Pending {
   risk: string
   args: Record<string, unknown>
   summary: string
+  similar?: { id: string; title: string; score: number; fields?: Record<string, unknown> }[]
 }
 interface Msg {
   role: 'user' | 'assistant'
@@ -322,6 +323,23 @@ export default function ChatPage() {
                       ))}
                     </tbody>
                   </table>
+                  {(m.pending.similar?.length ?? 0) > 0 && (
+                    <div className="confirm-similar" role="alert">
+                      <b>可能重复：已有 {m.pending.similar!.length} 条相似的未关闭记录</b>
+                      <ul>
+                        {m.pending.similar!.map((x) => (
+                          <li key={x.id}>
+                            <code>{x.id}</code> {x.title}
+                            <small className="muted">
+                              {x.fields?.status ? ` · ${String(x.fields.status)}` : ''}
+                              {x.fields?.assignee ? ` · 负责人 ${String(x.fields.assignee)}` : ''} · 相似度 {Math.round(x.score * 100)}%
+                            </small>
+                          </li>
+                        ))}
+                      </ul>
+                      <small className="muted">如果是同一个问题，可以点「拒绝」，再让助手查询或催办已有的记录。</small>
+                    </div>
+                  )}
                   <details className="confirm-raw">
                     <summary>查看原始参数（{m.pending.tool}）</summary>
                     <pre>{JSON.stringify(m.pending.args, null, 2)}</pre>

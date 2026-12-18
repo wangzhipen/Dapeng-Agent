@@ -116,6 +116,7 @@ func (s *Server) Handler() http.Handler {
 	super("PUT /api/admin/settings/model", s.saveModel)
 	super("DELETE /api/admin/settings/model", s.resetModel)
 	super("POST /api/admin/settings/model/test", s.testModel)
+	super("POST /api/admin/settings/model/embedder/retry", s.retryEmbedder)
 	super("GET /api/admin/connectors", s.listConnectors)
 	super("POST /api/admin/connectors", s.saveConnector)
 	super("POST /api/admin/connectors/reload", s.reloadConnectors)

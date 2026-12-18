@@ -199,6 +199,7 @@ type App struct {
 	pg         *rag.PGStore
 
 	ops opsState
+	emb embedState
 
 	mu       sync.Mutex
 	runtimes map[string]*Runtime
@@ -253,7 +254,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	// 模型：界面里保存过就用保存的，否则用环境变量
 	m := a.ActiveModel()
 	a.Model = llm.NewSwitch(BuildChat(m, cfg.MockDelay))
-	a.Embedder = BuildEmbedder(m)
+	a.Embedder = a.startupEmbedder(ctx, m)
 	if m.Provider == "mock" {
 		slog.Warn("未配置模型，使用 Mock 模型和本地哈希向量（仅用于演示）；可在“平台管理 → 模型”里配置")
 	}

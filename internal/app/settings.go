@@ -116,19 +116,38 @@ func BuildEmbedder(m settings.Model) llm.Embedder {
 	return llm.NewOpenAI(base, key, "", m.EmbedModel, m.EmbedDim)
 }
 
-// EmbedderPending 表示保存的向量模型和正在运行的不同，需要重启服务后生效。
+// EmbedderPending 表示保存的向量模型和正在使用的不同（启动时保存的模型不可用、退回了哈希向量）。
 func (a *App) EmbedderPending() bool {
-	want := BuildEmbedder(a.ActiveModel())
-	return want.Name() != a.Embedder.Name() || want.Dimension() != a.Embedder.Dimension()
+	return !sameEmbedder(BuildEmbedder(a.ActiveModel()), a.CurrentEmbedder())
 }
 
-// ApplyModel 保存模型配置，对话模型立即生效；向量模型改变时需要重启并重建知识库索引。
+// ApplyModel 保存模型配置，对话模型立即生效。向量模型改变时先检查能不能用，
+// 不能用就不保存并返回原因；能用就立即切换，并在后台重建知识库索引，不用重启。
 func (a *App) ApplyModel(ctx context.Context, m settings.Model, by string) error {
+	emb := BuildEmbedder(m)
+	changed := !sameEmbedder(emb, a.CurrentEmbedder())
+	if changed {
+		if err := ProbeEmbedder(ctx, emb); err != nil {
+			return fmt.Errorf("%w。没有保存，请换一个服务商支持的向量模型，或者清空向量模型改用本地哈希向量", err)
+		}
+	}
 	if err := a.Settings.SaveModel(ctx, m, by); err != nil {
 		return err
 	}
 	a.Model.Set(BuildChat(m, a.Cfg.MockDelay))
+	if changed {
+		return a.SwitchEmbedder(ctx, emb)
+	}
 	return nil
+}
+
+// RetryEmbedder 重新检查保存的向量模型（例如启动时网络不通退回了哈希向量），能用就切换过去。
+func (a *App) RetryEmbedder(ctx context.Context) error {
+	emb := BuildEmbedder(a.ActiveModel())
+	if err := ProbeEmbedder(ctx, emb); err != nil {
+		return err
+	}
+	return a.SwitchEmbedder(ctx, emb)
 }
 
 // ResetModel 删除界面保存的模型配置，回到环境变量。
@@ -136,8 +155,15 @@ func (a *App) ResetModel(ctx context.Context) error {
 	if err := a.Settings.ClearModel(ctx); err != nil {
 		return err
 	}
-	a.Model.Set(BuildChat(a.Cfg.EnvModel(), a.Cfg.MockDelay))
-	return nil
+	env := a.Cfg.EnvModel()
+	a.Model.Set(BuildChat(env, a.Cfg.MockDelay))
+	// 环境变量里的向量模型用不了时退回哈希向量，保证检索可用
+	emb := BuildEmbedder(env)
+	if err := ProbeEmbedder(ctx, emb); err != nil {
+		slog.Error("环境变量里的向量模型不可用，改用本地哈希向量", "err", err)
+		emb = llm.NewHashEmbedder(512)
+	}
+	return a.SwitchEmbedder(ctx, emb)
 }
 
 // ModelCheck 是“测试连接”的结果。

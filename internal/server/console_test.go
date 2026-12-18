@@ -49,6 +49,13 @@ func TestConsoleContract(t *testing.T) {
 	if !strings.Contains(sse, `"type":"confirm"`) {
 		t.Fatalf("创建工单应先请求确认：%s", sse)
 	}
+	if strings.Contains(sse, `"similar"`) {
+		t.Fatalf("投影仪的工单不应提示重复：%s", sse)
+	}
+	// 报的故障和已有的未关闭工单相同：确认卡片上列出相似工单（示例数据里有 T-1001「VPN 连不上」）
+	if dup := call("POST", "/api/chat", `{"agent":"helpdesk","question":"帮我提一个工单：VPN 连不上，一直提示认证失败"}`); !strings.Contains(dup, `"similar":[{"id":"T-1001"`) {
+		t.Fatalf("应提示相似的未关闭工单 T-1001：%s", dup)
+	}
 	runID := ""
 	for _, line := range strings.Split(sse, "\n") {
 		if strings.HasPrefix(line, "data: ") {

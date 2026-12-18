@@ -340,6 +340,8 @@ td.actions { white-space: nowrap; }
 .confirm-args th { width: 88px; text-align: left; font-weight: 500; color: var(--muted); padding: 6px 10px; vertical-align: top; white-space: nowrap; }
 .confirm-args td { padding: 6px 10px; word-break: break-word; white-space: pre-wrap; }
 .confirm-args tr + tr th, .confirm-args tr + tr td { border-top: 1px solid var(--border); }
+.confirm-similar { background: var(--panel); border: 1px solid var(--warn); border-radius: 8px; padding: 8px 12px; font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
+.confirm-similar ul { margin: 0; padding-left: 18px; }
 .confirm-raw summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 .citations { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
 .citations details { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 7px 12px; }

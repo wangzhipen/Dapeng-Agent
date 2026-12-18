@@ -158,7 +158,7 @@ type ReindexResult struct {
 // Reindex 用当前切分配置把所有文档重新切分、向量化。
 func (kb *KB) Reindex(ctx context.Context) (ReindexResult, error) {
 	res := ReindexResult{Chunk: kb.Config().Chunk, Rebuilt: []string{}, Missing: []string{}}
-	docs, err := kb.store.Documents(ctx)
+	docs, err := kb.curStore().Documents(ctx)
 	if err != nil {
 		return res, err
 	}
@@ -198,7 +198,7 @@ func (kb *KB) Reindex(ctx context.Context) (ReindexResult, error) {
 
 // DocsWithoutSource 统计索引里有、但没保存原文的文档数（这些文档重建时会被跳过）。
 func (kb *KB) DocsWithoutSource(ctx context.Context) (int, error) {
-	docs, err := kb.store.Documents(ctx)
+	docs, err := kb.curStore().Documents(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -288,7 +288,7 @@ func (kb *KB) Sandbox(ctx context.Context, chunk ChunkOptions) (*KB, error) {
 		return nil, errors.New("知识库里没有保存原文的文档，请先导入或重新导入文档")
 	}
 	mem, _ := NewMemoryStore("")
-	sb, err := NewKB(ctx, mem, kb.embedder)
+	sb, err := NewKB(ctx, mem, kb.curEmbedder())
 	if err != nil {
 		return nil, err
 	}

@@ -55,6 +55,8 @@ type KB struct {
 	// Namespace 是所属工作空间，参与生成文档 ID，保证不同空间导入同一来源时互不覆盖。
 	Namespace string
 
+	// store 和 embedder 可以在运行中整体替换（换向量模型后不用重启），读写用 bmu 保护，用 curStore / curEmbedder 读。
+	bmu      sync.RWMutex
 	store    Store
 	embedder llm.Embedder
 
@@ -78,12 +80,40 @@ func NewKB(ctx context.Context, st Store, embedder llm.Embedder) (*KB, error) {
 	return kb, kb.reload(ctx)
 }
 
+// backend 一次取出存储和向量模型，保证同一次检索、导入用的是同一套。
+func (kb *KB) backend() (Store, llm.Embedder) {
+	kb.bmu.RLock()
+	defer kb.bmu.RUnlock()
+	return kb.store, kb.embedder
+}
+
+func (kb *KB) curStore() Store {
+	kb.bmu.RLock()
+	defer kb.bmu.RUnlock()
+	return kb.store
+}
+
+func (kb *KB) curEmbedder() llm.Embedder {
+	kb.bmu.RLock()
+	defer kb.bmu.RUnlock()
+	return kb.embedder
+}
+
+// Rebind 换成新的向量存储和向量模型（换向量模型时用），并按新存储重建关键词索引。
+// 新存储里没有的文档要再调用 Reindex 从保存的原文重建。
+func (kb *KB) Rebind(ctx context.Context, st Store, emb llm.Embedder) error {
+	kb.bmu.Lock()
+	kb.store, kb.embedder = st, emb
+	kb.bmu.Unlock()
+	return kb.reload(ctx)
+}
+
 func (kb *KB) reload(ctx context.Context) error {
-	chunks, err := kb.store.Chunks(ctx)
+	chunks, err := kb.curStore().Chunks(ctx)
 	if err != nil {
 		return err
 	}
-	docs, err := kb.store.Documents(ctx)
+	docs, err := kb.curStore().Documents(ctx)
 	if err != nil {
 		return err
 	}
@@ -102,11 +132,11 @@ func (kb *KB) reload(ctx context.Context) error {
 func (kb *KB) Info() map[string]any {
 	kb.mu.RLock()
 	defer kb.mu.RUnlock()
-	return map[string]any{"store": kb.store.Name(), "embedder": kb.embedder.Name(), "documents": len(kb.docs), "chunks": len(kb.bm25.chunks)}
+	return map[string]any{"store": kb.curStore().Name(), "embedder": kb.curEmbedder().Name(), "documents": len(kb.docs), "chunks": len(kb.bm25.chunks)}
 }
 
 // Documents 列出文档。
-func (kb *KB) Documents(ctx context.Context) ([]Document, error) { return kb.store.Documents(ctx) }
+func (kb *KB) Documents(ctx context.Context) ([]Document, error) { return kb.curStore().Documents(ctx) }
 
 // DocID 由来源生成稳定 ID：同一来源重复导入会覆盖旧版本。
 func DocID(source string) string {
@@ -153,6 +183,7 @@ func (kb *KB) ingest(ctx context.Context, title, source, text string, tags []str
 		}
 		return old, nil
 	}
+	st, emb := kb.backend()
 	pieces := kb.Config().Chunk.Chunk(text)
 	if len(pieces) == 0 {
 		return Document{}, errors.New("文档切分后没有内容")
@@ -161,7 +192,7 @@ func (kb *KB) ingest(ctx context.Context, title, source, text string, tags []str
 	for i, p := range pieces {
 		inputs[i] = embedInput(title, p)
 	}
-	vecs, err := kb.embedder.Embed(ctx, inputs)
+	vecs, err := emb.Embed(ctx, inputs)
 	if err != nil {
 		return Document{}, fmt.Errorf("向量化失败: %w", err)
 	}
@@ -178,7 +209,7 @@ func (kb *KB) ingest(ctx context.Context, title, source, text string, tags []str
 			return Document{}, fmt.Errorf("保存原文失败: %w", err)
 		}
 	}
-	if err := kb.store.Upsert(ctx, doc, chunks); err != nil {
+	if err := st.Upsert(ctx, doc, chunks); err != nil {
 		return Document{}, err
 	}
 	return doc, kb.reload(ctx)
@@ -239,7 +270,7 @@ func (kb *KB) Delete(ctx context.Context, docID string) error {
 	if _, ok := kb.Doc(docID); !ok {
 		return ErrDocNotFound
 	}
-	if err := kb.store.Delete(ctx, docID); err != nil {
+	if err := kb.curStore().Delete(ctx, docID); err != nil {
 		return err
 	}
 	if kb.sources != nil {

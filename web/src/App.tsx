@@ -245,9 +245,13 @@ function Shell({ me, reload }: { me: Me; reload: () => void }) {
               <div>
                 存储：{info.storage === 'postgres' ? 'PostgreSQL' : '本地文件'} · {String(info.kb.embedder)}
               </div>
-              {info.kb.embedder === 'local-hash' && !info.mock && (
-                <div className="badge warn" title="local-hash 是演示用的哈希向量，检索效果差。到 平台管理 → 模型 配置向量模型，重启后重新导入文档。">向量模型未配置，检索效果受限</div>
-              )}
+              {info.embedFallback ? (
+                <div className="badge warn" title="保存的向量模型调用失败，已临时改用本地哈希向量。到 平台管理 → 模型 查看原因。">向量模型不可用，已临时改用哈希向量</div>
+              ) : info.reindexing ? (
+                <div className="badge warn">正在重建知识库索引，检索结果可能不全</div>
+              ) : info.kb.embedder === 'local-hash' && !info.mock ? (
+                <div className="badge warn" title="local-hash 是演示用的哈希向量，检索效果差。到 平台管理 → 模型 配置向量模型，保存后自动重建索引。">向量模型未配置，检索效果受限</div>
+              ) : null}
             </div>
           )}
           <div className="user-box">

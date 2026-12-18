@@ -36,6 +36,8 @@ type Tool struct {
 	Risk      Risk
 	Connector string // 所属连接器，例如 builtin、biz、panel、sql
 	Run       func(ctx context.Context, args map[string]any) (any, error)
+	// Dedupe 不为空时，请用户确认前先查有没有相似的已有记录（例如重复的工单）。
+	Dedupe *DedupeSpec
 }
 
 // Info 是工具的公开描述（给前端展示）。

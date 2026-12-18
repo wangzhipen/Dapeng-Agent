@@ -248,7 +248,7 @@ func (s *Server) lockEval(w http.ResponseWriter) bool {
 
 func (s *Server) saveExperiment(r *http.Request, c *call, e *eval.Experiment) {
 	e.Finish()
-	e.Embedder = s.App.Embedder.Name()
+	e.Embedder = s.App.CurrentEmbedder().Name()
 	if err := s.history(c).Save(r.Context(), *e); err != nil {
 		e.ID = ""
 	}

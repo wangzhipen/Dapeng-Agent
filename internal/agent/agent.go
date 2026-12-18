@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 	"sync"
@@ -67,11 +68,13 @@ type Event struct {
 
 // PendingCall 是等待用户确认的工具调用。
 type PendingCall struct {
-	Call      llm.ToolCall   `json:"call"`
-	Tool      string         `json:"tool"`
-	Risk      tools.Risk     `json:"risk"`
-	Args      map[string]any `json:"args"`
-	Summary   string         `json:"summary"`
+	Call    llm.ToolCall   `json:"call"`
+	Tool    string         `json:"tool"`
+	Risk    tools.Risk     `json:"risk"`
+	Args    map[string]any `json:"args"`
+	Summary string         `json:"summary"`
+	// Similar 是疑似重复的已有记录（例如相同的未关闭工单），确认卡片上提示用户。
+	Similar   []tools.Similar `json:"similar,omitempty"`
 	remaining []llm.ToolCall
 }
 
@@ -326,6 +329,16 @@ func (a *Agent) handleCalls(ctx context.Context, run *Run, calls []llm.ToolCall,
 				continue
 			}
 			run.Pending = &PendingCall{Call: call, Tool: call.Name, Risk: tool.Risk, Args: args, Summary: summarize(tool, args), remaining: append([]llm.ToolCall(nil), calls[i+1:]...)}
+			if tool.Dedupe != nil {
+				// 查重失败不影响确认流程，只是不提示
+				dctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+				sim, err := tools.FindSimilar(dctx, a.Tools, tool, args)
+				cancel()
+				if err != nil {
+					slog.Warn("写操作查重失败", "tool", call.Name, "err", err)
+				}
+				run.Pending.Similar = sim
+			}
 			run.Status = "waiting_confirm"
 			a.mu.Lock()
 			a.waiting[run.ID] = run

@@ -9,7 +9,7 @@ import {
   type ModelCheck,
   type ModelSettings,
 } from '../api'
-import { Loading, ErrorState } from '../ui'
+import { Icon, Loading, ErrorState } from '../ui'
 
 const providerNames: Record<string, string> = {
   openai: 'OpenAI',
@@ -104,6 +104,12 @@ export function ModelSettingsPanel() {
   useEffect(() => {
     api.get<ModelSettings>('/api/admin/settings/model').then(apply, (e: ApiError) => setErr(e.message))
   }, [])
+  // 换向量模型后在后台重建索引：重建期间每 2 秒刷新进度（只刷新“当前运行”，不动正在编辑的表单）
+  useEffect(() => {
+    if (!cur?.reindex?.running) return
+    const t = setTimeout(() => api.get<ModelSettings>('/api/admin/settings/model').then(setCur, () => {}), 2000)
+    return () => clearTimeout(t)
+  }, [cur])
 
   if (!cur || !f) return <section className="card">{err ? <ErrorState error={err} /> : <Loading />}</section>
 
@@ -150,7 +156,7 @@ export function ModelSettingsPanel() {
     act('save', async () => {
       const m = await api.put<ModelSettings>('/api/admin/settings/model', payload(f))
       apply(m)
-      setMsg(m.embedPending ? '已保存，对话模型已经生效。向量模型要重启服务后才生效，之后需要重新导入知识库文档。' : '已保存并立即生效')
+      setMsg(m.reindex?.running ? '已保存并立即生效。向量模型已切换，正在后台按原文重建知识库索引，期间检索结果可能不全。' : '已保存并立即生效')
     })
   const reset = () => {
     if (!confirm('删除界面里保存的模型配置，改回使用服务器环境变量？')) return
@@ -171,7 +177,28 @@ export function ModelSettingsPanel() {
           对话模型 <code>{cur.running}</code>，向量模型 <code>{cur.runningEmbedder}</code>
           {cur.updatedBy && <small className="muted">　{cur.updatedBy} 于 {fmtTime(cur.updatedAt)} 修改</small>}
         </p>
-        {cur.embedPending && <div className="notice">保存的向量模型和正在运行的不同：重启服务后生效。换向量模型后旧的知识库索引不能用，需要重新导入文档。</div>}
+        {cur.embedFallback && (
+          <div className="error-state" role="alert">
+            <Icon name="alert" size={16} />
+            <div className="grow">
+              <b>保存的向量模型用不了，已临时改用本地哈希向量</b>
+              <p className="small">{cur.embedFallback}</p>
+            </div>
+            <button onClick={() => act('retry', async () => { apply(await api.post<ModelSettings>('/api/admin/settings/model/embedder/retry', {})); setMsg('向量模型已恢复') })} disabled={!!busy}>
+              {busy === 'retry' ? '检查中…' : '重新检查'}
+            </button>
+          </div>
+        )}
+        {cur.reindex && (cur.reindex.running || (cur.reindex.errors?.length ?? 0) > 0) && (
+          <div className={cur.reindex.running ? 'notice' : 'error-state'}>
+            <div className="grow">
+              {cur.reindex.running
+                ? <>正在用 <code>{cur.reindex.embedder}</code> 重建知识库索引：{cur.reindex.done} / {cur.reindex.workspaces} 个工作空间，已完成 {cur.reindex.documents} 篇。期间检索结果可能不全。</>
+                : <>索引重建完成（{cur.reindex.documents} 篇），但有问题：</>}
+              {(cur.reindex.errors ?? []).map((e) => <p key={e} className="small">{e}</p>)}
+            </div>
+          </div>
+        )}
       </section>
 
       <section className="card form">

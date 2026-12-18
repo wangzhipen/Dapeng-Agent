@@ -10,8 +10,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/wangzhipen/Dapeng-Agent/internal/app"
+	"github.com/wangzhipen/Dapeng-Agent/internal/rag"
 )
 
 // fakeLLM 是一个 OpenAI 兼容的假模型服务，记录收到的鉴权头。
@@ -40,9 +42,15 @@ func newFakeLLM(t *testing.T, key string) *fakeLLM {
 			_, _ = w.Write([]byte(`{"model":"fake-chat","choices":[{"message":{"role":"assistant","content":"OK，我是假模型"},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":3,"total_tokens":8}}`))
 		case "/v1/embeddings":
 			var req struct {
+				Model string   `json:"model"`
 				Input []string `json:"input"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&req)
+			if req.Model == "missing-embed" { // 模拟服务商没有这个向量模型
+				w.WriteHeader(404)
+				_, _ = w.Write([]byte(`{"error":{"code":"model_not_found","message":"model missing-embed not found"}}`))
+				return
+			}
 			type item struct {
 				Index     int       `json:"index"`
 				Embedding []float32 `json:"embedding"`
@@ -137,10 +145,44 @@ func TestModelSettings(t *testing.T) {
 		t.Fatalf("对话应发到新配置的模型：%v %v", paths, auths)
 	}
 
-	// 不改密钥只改模型名：密钥保留
+	// 向量模型用不了：不保存，直接告诉原因，正在用的向量模型不变
+	root.must("PUT", "/api/admin/settings/model", `{"provider":"custom","baseUrl":"`+fake.URL+`/v1","model":"fake-chat-2","embedModel":"missing-embed","embedDim":8}`, 400, nil)
+	root.must("GET", "/api/admin/settings/model", "", 200, &m)
+	if m.Model != "fake-chat" || m.EmbedModel == "missing-embed" || strings.Contains(m.RunningEmbedder, "missing") {
+		t.Fatalf("向量模型不可用时不应保存：%+v", m)
+	}
+
+	// 不改密钥只改模型名：密钥保留；新的向量模型不用重启立即生效，并在后台重建索引
 	root.must("PUT", "/api/admin/settings/model", `{"provider":"custom","baseUrl":"`+fake.URL+`/v1","model":"fake-chat-2","embedModel":"fake-embed","embedDim":8}`, 200, &m)
-	if m.APIKeyHint != "已设置（…9876）" || m.Running != "openai:fake-chat-2" || !m.EmbedPending {
+	if m.APIKeyHint != "已设置（…9876）" || m.Running != "openai:fake-chat-2" || m.EmbedPending || !strings.Contains(m.RunningEmbedder, "fake-embed") {
 		t.Fatalf("只改模型名：%+v", m)
+	}
+	var st struct {
+		Reindex *app.ReindexProgress `json:"reindex"`
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		root.must("GET", "/api/admin/settings/model", "", 200, &st)
+		if st.Reindex != nil && !st.Reindex.Running {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("索引重建没有结束：%+v", st.Reindex)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if st.Reindex.Documents == 0 || len(st.Reindex.Errors) != 0 {
+		t.Fatalf("应按原文重建示例文档：%+v", st.Reindex)
+	}
+	var dbg struct {
+		Hits  []json.RawMessage `json:"hits"`
+		Trace struct {
+			Embedder string `json:"embedder"`
+		} `json:"trace"`
+	}
+	root.must("POST", "/api/kb/debug", `{"query":"出差住宿标准"}`, 200, &dbg)
+	if !strings.Contains(dbg.Trace.Embedder, "fake-embed") || len(dbg.Hits) == 0 {
+		t.Fatalf("切换后检索应使用新向量模型并能检索到：%+v", dbg)
 	}
 
 	// 落盘的数据里没有密钥明文
@@ -191,10 +233,24 @@ func TestModelSettings(t *testing.T) {
 	if got := a2.ActiveModel(); got.APIKey != "sk-live-secret-9876" || got.Model != "fake-chat-2" || a2.Model.Name() != "openai:fake-chat-2" {
 		t.Fatalf("重启后：%+v %s", got, a2.Model.Name())
 	}
-	if a2.Embedder.Name() != "openai-embed:fake-embed:8" {
-		t.Fatalf("重启后向量模型应切换：%s", a2.Embedder.Name())
+	if a2.Embedder.Name() != "openai-embed:fake-embed:8" || a2.EmbedFallback() != "" {
+		t.Fatalf("重启后向量模型应切换：%s %s", a2.Embedder.Name(), a2.EmbedFallback())
 	}
 	a2.Close()
+
+	// 模型服务连不上时启动：向量模型退回哈希向量，检索照常可用，并说明原因
+	fake.Close()
+	a3, err := app.New(context.Background(), app.Config{ConfigDir: "../..", DataDir: dataDir, Timezone: "Asia/Shanghai", LLMMode: "mock", MockBiz: true, PublicURL: ts.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a3.Embedder.Name() != "local-hash" || !strings.Contains(a3.EmbedFallback(), "local-hash") || !a3.EmbedderPending() {
+		t.Fatalf("向量模型不可用时应退回哈希向量：%s %q", a3.Embedder.Name(), a3.EmbedFallback())
+	}
+	if _, err := a3.KB.Search(context.Background(), "出差住宿标准", rag.SearchOptions{}); err != nil {
+		t.Fatalf("退回哈希向量后检索应可用：%v", err)
+	}
+	a3.Close()
 
 	// 换了主密钥：启动时直接报错，而不是悄悄用不了
 	_, err = app.New(context.Background(), app.Config{ConfigDir: "../..", DataDir: dataDir, Timezone: "Asia/Shanghai", LLMMode: "mock", SecretKey: strings.Repeat("z", 40)})

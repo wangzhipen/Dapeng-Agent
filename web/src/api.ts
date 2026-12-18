@@ -112,6 +112,8 @@ export interface Info {
   workspace: string
   role: Role
   storage: string
+  embedFallback?: boolean
+  reindexing?: boolean
 }
 
 // ---- 平台配置 ----
@@ -133,7 +135,19 @@ export interface ModelSettings {
   running: string
   runningEmbedder: string
   embedPending: boolean
+  embedFallback?: string
+  reindex?: ReindexProgress
   providers: Record<string, string>
+}
+export interface ReindexProgress {
+  running: boolean
+  embedder: string
+  workspaces: number
+  done: number
+  documents: number
+  errors?: string[]
+  startedAt: string
+  finishedAt?: string
 }
 export interface ModelCheck {
   ok: boolean

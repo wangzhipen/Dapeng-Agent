@@ -49,6 +49,8 @@ type HTTPToolSpec struct {
 	Query []string `yaml:"query"`
 	// Pick 只保留响应 JSON 中的这些字段，减少 token。
 	Pick []string `yaml:"pick"`
+	// Dedupe 让写操作在请用户确认前先查重，见 DedupeSpec。
+	Dedupe *DedupeSpec `yaml:"dedupe"`
 }
 
 // ParamSpec 是参数定义。
@@ -270,6 +272,7 @@ func buildHTTPTool(connector string, base *url.URL, headers map[string]string, t
 		Spec:      llm.ToolSpec{Name: spec.Name, Description: desc, Parameters: Schema(required, props)},
 		Risk:      risk,
 		Connector: connector,
+		Dedupe:    spec.Dedupe,
 		Run: func(ctx context.Context, args map[string]any) (any, error) {
 			ctx, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()

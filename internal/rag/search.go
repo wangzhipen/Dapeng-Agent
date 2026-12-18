@@ -78,6 +78,7 @@ func (kb *KB) search(ctx context.Context, query string, opt SearchOptions, debug
 		return nil, nil, errors.New("检索内容为空")
 	}
 	cfg := kb.Config()
+	st, emb := kb.backend()
 	if opt.TopK <= 0 {
 		opt.TopK = cfg.TopK
 	}
@@ -104,7 +105,7 @@ func (kb *KB) search(ctx context.Context, query string, opt SearchOptions, debug
 	}
 	recall := max(opt.TopK*5, 20, opt.Candidates)
 
-	tr := &Trace{Query: query, Mode: opt.Mode, TopK: opt.TopK, Recall: recall, MinScore: opt.MinScore, Rerank: opt.Rerank, Embedder: kb.embedder.Name(), Store: kb.store.Name()}
+	tr := &Trace{Query: query, Mode: opt.Mode, TopK: opt.TopK, Recall: recall, MinScore: opt.MinScore, Rerank: opt.Rerank, Embedder: emb.Name(), Store: st.Name()}
 	clock := time.Now()
 	stage := func(name string, n int) {
 		now := time.Now()
@@ -123,12 +124,12 @@ func (kb *KB) search(ctx context.Context, query string, opt SearchOptions, debug
 	}
 	const rrfK = 60.0
 	if opt.Mode != "keyword" {
-		vecs, err := kb.embedder.Embed(ctx, []string{query})
+		vecs, err := emb.Embed(ctx, []string{query})
 		if err != nil {
 			return nil, nil, fmt.Errorf("向量化问题失败: %w", err)
 		}
 		stage("问题向量化", 1)
-		res, err := kb.store.VectorSearch(ctx, vecs[0], recall)
+		res, err := st.VectorSearch(ctx, vecs[0], recall)
 		if err != nil {
 			return nil, nil, err
 		}

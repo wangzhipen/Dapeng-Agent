@@ -33,6 +33,12 @@ connectors:
           description: {type: string, description: 问题描述, required: true}
           priority: {type: string, description: 优先级, enum: [high, medium, low]}
           category: {type: string, description: 类别}
+        # 确认前先查有没有相似的未关闭工单，确认卡片上会列出来，避免重复建单
+        dedupe:
+          tool: biz_ticket_list
+          args: {status: open}
+          list: tickets
+          fields: [title, description]
       - name: biz_ticket_update
         description: 修改工单的处理人、状态、优先级或类别
         method: PATCH
