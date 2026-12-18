@@ -156,6 +156,9 @@ export function RunView({
               <small className="muted">{meta(running.type).label} · <Elapsed since={steps.length ? undefined : run.createdAt} /></small>
               <span className="status running">运行中</span>
             </div>
+            {!run.partial && (running.type === 'llm' || running.type === 'agent') && (
+              <small className="muted wf-partial-wait">模型思考中，生成的文字会在这里实时显示…</small>
+            )}
             {run.partial && (
               <pre className="wf-partial" aria-live="polite">{run.partial}<span className="wf-caret" aria-hidden="true" /></pre>
             )}
