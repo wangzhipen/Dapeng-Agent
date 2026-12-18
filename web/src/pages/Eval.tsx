@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, atLeast, type EvalSet, type KBConfigView, type PromptTemplate } from '../api'
 import { useSession } from '../session'
+import FeedbackPanel from './eval/Feedback'
 import HistoryPanel from './eval/History'
 import { ChunkingRun, PromptRun, RetrievalRun } from './eval/Runs'
 import { Icon } from '../ui'
@@ -10,6 +11,7 @@ const TABS = [
   ['retrieval', '检索方式'],
   ['chunking', '切分策略'],
   ['history', '实验记录'],
+  ['feedback', '待补评测'],
 ] as const
 type Tab = (typeof TABS)[number][0]
 
@@ -21,8 +23,9 @@ export default function EvalPage() {
   const [versions, setVersions] = useState<string[] | null>(null)
   const [cfg, setCfg] = useState<KBConfigView | null>(null)
 
+  const loadSets = () => api.get<EvalSet[]>('/api/eval/sets').then(setSets)
   useEffect(() => {
-    api.get<EvalSet[]>('/api/eval/sets').then(setSets)
+    loadSets()
     api.get<KBConfigView>('/api/kb/config').then(setCfg)
     api.get<PromptTemplate[]>('/api/prompts').then((l) => {
       const a = l.find((t) => t.id === 'assistant')
@@ -53,6 +56,7 @@ export default function EvalPage() {
       {tab === 'retrieval' && <RetrievalRun sets={sets} cfg={cfg} canRun={canRun} />}
       {tab === 'chunking' && <ChunkingRun sets={sets} cfg={cfg} canRun={canRun} />}
       {tab === 'history' && <HistoryPanel canDelete={atLeast(role, 'admin')} />}
+      {tab === 'feedback' && <FeedbackPanel canEdit={canRun} onChange={loadSets} />}
     </div>
   )
 }

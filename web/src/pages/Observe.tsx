@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { api, fmtTime, pct, type Metrics, type TraceRecord } from '../api'
+import { api, atLeast, fmtTime, pct, type Metrics, type TraceRecord } from '../api'
+import { useSession } from '../session'
 import Markdown from '../Markdown'
 import { Empty, ErrorState, Icon, Loading } from '../ui'
 
@@ -176,6 +177,7 @@ export default function ObservePage() {
                 <button className="link" onClick={() => setSel(null)}>返回统计</button>
               </div>
               <p className="muted small">{statusName[sel.status] ?? sel.status} · {sel.model} · 提示词 {sel.promptVersion || '-'} · {sel.tokens} tokens · {fmtMs(sel.durationMs)}</p>
+              {sel.kind === 'chat' && <ToEval id={sel.id} bad={sel.feedback < 0} />}
               {sel.error && <div className="error-state" role="alert"><Icon name="alert" size={16} /><div className="grow">{sel.error}</div></div>}
               <p><b>问：</b>{sel.question}</p>
               {sel.steps.map((s, i) => (
@@ -201,4 +203,27 @@ export default function ObservePage() {
 
 function fmtMs(ms: number) {
   return ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${ms} ms`
+}
+
+// ToEval 把这次对话加入「评测与调优 → 待补评测」（差评已自动加入），补上期望后进评测集。
+function ToEval({ id, bad }: { id: string; bad: boolean }) {
+  const role = useSession().role
+  const [msg, setMsg] = useState('')
+  useEffect(() => setMsg(''), [id])
+  if (!atLeast(role, 'member')) return null
+  const add = async () => {
+    try {
+      const r = await api.post<{ added: boolean }>('/api/eval/feedback', { traceId: id })
+      setMsg(r.added ? '已加入「评测与调优 → 待补评测」' : '已经在待补评测清单里')
+    } catch (e) {
+      setMsg((e as Error).message)
+    }
+  }
+  return (
+    <p className="small">
+      {msg ? <span className="muted">{msg}</span> : (
+        <button className="link" onClick={add}>{bad ? '👎 差评已自动进入待补评测，点此确认' : '加入待补评测：补上期望结果后作为评测用例'}</button>
+      )}
+    </p>
+  )
 }

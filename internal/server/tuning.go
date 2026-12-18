@@ -232,6 +232,10 @@ func (s *Server) evalSets(w http.ResponseWriter, r *http.Request, c *call) {
 		}
 		out = append(out, set{Name: name, Cases: len(cases), Retrieval: len(eval.RetrievalCases(cases))})
 	}
+	// 线上差评转成的评测集
+	if cases, err := s.feedbackEvalCases(r.Context(), c.WS); err == nil && len(cases) > 0 {
+		out = append(out, set{Name: FeedbackSet, Cases: len(cases), Retrieval: len(eval.RetrievalCases(cases))})
+	}
 	sort.Slice(out, func(i, j int) bool {
 		return out[i].Name == "default" || out[i].Name < out[j].Name && out[j].Name != "default"
 	})
@@ -266,7 +270,7 @@ func (s *Server) evalRun(w http.ResponseWriter, r *http.Request, c *call) {
 		writeErr(w, 400, err)
 		return
 	}
-	cases, err := s.loadCases(req.Set)
+	cases, err := s.loadCases(r.Context(), c.WS, req.Set)
 	if err != nil {
 		writeErr(w, 400, err)
 		return
@@ -302,7 +306,7 @@ func (s *Server) evalRetrieval(w http.ResponseWriter, r *http.Request, c *call) 
 		writeErr(w, 400, err)
 		return
 	}
-	cases, err := s.loadCases(req.Set)
+	cases, err := s.loadCases(r.Context(), c.WS, req.Set)
 	if err != nil {
 		writeErr(w, 400, err)
 		return
@@ -342,7 +346,7 @@ func (s *Server) evalChunking(w http.ResponseWriter, r *http.Request, c *call) {
 		writeErr(w, 400, err)
 		return
 	}
-	cases, err := s.loadCases(req.Set)
+	cases, err := s.loadCases(r.Context(), c.WS, req.Set)
 	if err != nil {
 		writeErr(w, 400, err)
 		return

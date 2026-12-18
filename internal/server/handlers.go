@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"path"
 	"strconv"
@@ -111,6 +112,12 @@ func (s *Server) feedback(w http.ResponseWriter, r *http.Request, c *call) {
 	if err := c.RT.Traces.Feedback(r.PathValue("id"), req.Score, req.Note); err != nil {
 		writeErr(w, 404, errors.New("运行记录不存在"))
 		return
+	}
+	// 差评自动进入「待补评测」清单，补上期望结果后进评测集，防止同样的问题再犯
+	if rec, ok := c.RT.Traces.Get(r.PathValue("id")); ok && req.Score < 0 && rec.Kind == "chat" {
+		if _, _, err := s.addFeedbackCase(r.Context(), c.WS, rec, actorName(c.P.User)); err != nil {
+			slog.Warn("差评加入待补评测失败", "err", err)
+		}
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
@@ -341,9 +348,16 @@ func (s *Server) hook(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 202, map[string]string{"runId": run.ID, "status": run.Status})
 }
 
-func (s *Server) loadCases(name string) ([]eval.Case, error) {
+func (s *Server) loadCases(ctx context.Context, ws, name string) ([]eval.Case, error) {
 	if name == "" {
 		name = "default"
+	}
+	if name == FeedbackSet {
+		cases, err := s.feedbackEvalCases(ctx, ws)
+		if err == nil && len(cases) == 0 {
+			err = errors.New("评测集 feedback 还没有用例：先在「待补评测」里给差评补上期望结果")
+		}
+		return cases, err
 	}
 	if strings.ContainsAny(name, `/\.`) {
 		return nil, errors.New("评测集名称不合法")
@@ -352,7 +366,7 @@ func (s *Server) loadCases(name string) ([]eval.Case, error) {
 }
 
 func (s *Server) evalCases(w http.ResponseWriter, r *http.Request, c *call) {
-	cases, err := s.loadCases(r.URL.Query().Get("set"))
+	cases, err := s.loadCases(r.Context(), c.WS, r.URL.Query().Get("set"))
 	if err != nil {
 		writeErr(w, 400, err)
 		return
