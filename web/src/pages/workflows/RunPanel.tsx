@@ -102,9 +102,10 @@ export function RunView({
   onPick?: (stepId: string) => void
 }) {
   const name = (id: string) => def?.steps.find((s) => s.id === id)?.name || id
-  const total = run.steps.reduce((n, s) => n + (s.durationMs || 0), 0)
+  const steps = run.steps ?? []
+  const total = steps.reduce((n, s) => n + (s.durationMs || 0), 0)
   // 正在执行的步骤：已完成的步骤里还没有它
-  const running = run.status === 'running' && run.current && run.current !== 'end' && !run.steps.some((s) => s.id === run.current && s.status !== 'waiting_approval')
+  const running = run.status === 'running' && run.current && run.current !== 'end' && !steps.some((s) => s.id === run.current && s.status !== 'waiting_approval')
     ? def?.steps.find((s) => s.id === run.current)
     : undefined
   return (
@@ -114,7 +115,7 @@ export function RunView({
           <span className={`status ${run.status}`}>{RUN_STATUS[run.status] ?? run.status}</span>
           <small className="muted">
             {triggerText(run.trigger)}
-            {run.version ? ` · 版本 ${run.version}` : ''} · {run.steps.length} 步 · {total} ms
+            {run.version ? ` · 版本 ${run.version}` : ''} · {steps.length} 步 · {total} ms
           </small>
         </div>
         {run.status === 'running' && <Spinner />}
@@ -129,7 +130,7 @@ export function RunView({
         </div>
       )}
       <ol className="wf-steps">
-        {run.steps.map((s, i) => {
+        {steps.map((s, i) => {
           const m = meta(s.type)
           return (
             <li key={s.id + i}>
@@ -152,7 +153,7 @@ export function RunView({
             <div className="wf-step-running-row">
               <span className="wf-dot running" aria-hidden="true" />
               <span className="wf-steps-name">{running.name || running.id}</span>
-              <small className="muted">{meta(running.type).label} · <Elapsed since={run.steps.length ? undefined : run.createdAt} /></small>
+              <small className="muted">{meta(running.type).label} · <Elapsed since={steps.length ? undefined : run.createdAt} /></small>
               <span className="status running">运行中</span>
             </div>
             {run.partial && (

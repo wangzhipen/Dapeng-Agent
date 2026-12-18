@@ -633,7 +633,7 @@ func (r *Run) rebuildOutputs() {
 
 func copyRun(r *Run) *Run {
 	c := *r
-	c.Steps = append([]StepResult(nil), r.Steps...)
+	c.Steps = append([]StepResult{}, r.Steps...) // 还没有步骤时返回 [] 而不是 null，前端可以直接遍历
 	c.Inputs = map[string]string{}
 	for k, v := range r.Inputs {
 		c.Inputs[k] = v

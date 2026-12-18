@@ -46,7 +46,7 @@ export function RunsTab({ id, refresh, onOpen }: { id: string; refresh: number; 
                   <td>{triggerText(r.trigger)}</td>
                   <td>{r.test ? <small className="muted">草稿</small> : r.version ? `v${r.version}` : '-'}</td>
                   <td><span className={`status ${r.status}`}>{RUN_STATUS[r.status] ?? r.status}</span></td>
-                  <td><small className="muted">{r.steps.length}</small>{r.error && <small className="error"> · {r.error.slice(0, 40)}</small>}</td>
+                  <td><small className="muted">{r.steps?.length ?? 0}</small>{r.error && <small className="error"> · {r.error.slice(0, 40)}</small>}</td>
                   <td><button className="link" onClick={() => onOpen(r)}>在画布上查看</button></td>
                 </tr>
               ))}

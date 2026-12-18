@@ -380,7 +380,7 @@ function Editor({
   if (!draft || !saved) return <section className="card grow"><Loading lines={6} /></section>
 
   const status: Record<string, string> = {}
-  run?.steps.forEach((s) => (status[s.id] = s.status))
+  ;(run?.steps ?? []).forEach((s) => (status[s.id] = s.status))
   const selectedStep = selection?.kind === 'node' ? draft.steps.find((s) => s.id === selection.id) : undefined
   const lastResult = selectedStep ? [...(run?.steps ?? [])].reverse().find((s) => s.id === selectedStep.id) : undefined
 
