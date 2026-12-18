@@ -128,11 +128,30 @@ func (l *Log) List(ctx context.Context, q Query) ([]Entry, error) {
 	if q.Limit > MaxLimit {
 		q.Limit = MaxLimit
 	}
-	scan := q.Limit
-	if q.filtered() {
-		scan = 20000 // 有筛选条件时多读一些再过滤
+	col := store.Of(l.st, kind, q.Workspace)
+	// 筛选条件交给数据库：按时间、动作前缀、操作人、结果、关键字过滤，不受条数限制，能查到很早的记录
+	f := store.Find{Since: q.Since, Until: q.Until, TimeField: "time", Text: q.Keyword, Limit: q.Limit, Equal: map[string]string{}, Prefix: map[string]string{}}
+	if q.Action != "" {
+		f.Prefix["action"] = q.Action
 	}
-	all, err := store.Load[Entry](ctx, store.Of(l.st, kind, q.Workspace), scan)
+	if q.Actor != "" {
+		f.Equal["actorId"] = q.Actor
+	}
+	if q.Result != "" {
+		f.Equal["result"] = q.Result
+	}
+	if q.Keyword != "" {
+		// 关键字在数据库里按整条记录粗筛，再在下面按指定字段精确过滤，多取一些
+		f.Limit = min(q.Limit*4, 4*MaxLimit)
+	}
+	all, ok, err := store.FindIn[Entry](ctx, col, f)
+	if !ok {
+		scan := q.Limit
+		if q.filtered() {
+			scan = 20000 // 存储不支持条件查询时多读一些再过滤
+		}
+		all, err = store.Load[Entry](ctx, col, scan)
+	}
 	if err != nil {
 		return nil, err
 	}

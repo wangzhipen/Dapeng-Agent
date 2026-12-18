@@ -639,6 +639,7 @@ export interface TraceRecord {
   startedAt: string
 }
 export interface Metrics {
+  truncated?: boolean
   runs: number
   successRate: number
   finished?: number

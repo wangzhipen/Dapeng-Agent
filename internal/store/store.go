@@ -9,6 +9,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 )
 
@@ -99,4 +101,91 @@ func Load[T any](ctx context.Context, c *Collection, limit int) ([]T, error) {
 // Pruner 是支持按时间批量清理的存储（PostgreSQL 和本地文件都支持），数据保留策略用。
 type Pruner interface {
 	DeleteBefore(ctx context.Context, kind string, before time.Time) (int64, error)
+}
+
+// Find 是按条件查历史记录的条件，空字段表示不限。用于运行记录、审计日志这类越积越多、
+// 内存里只放最近一部分的数据：查更早的时间段时直接让数据库过滤，不受内存条数限制。
+type Find struct {
+	Since, Until time.Time         // 按创建时间过滤，Until 不含
+	TimeField    string            // 不为空时 Since/Until 改按记录里的这个时间字段（RFC 3339）过滤
+	Equal        map[string]string // JSON 顶层字段等于（按文本比较，数字写成 "-1"）
+	Prefix       map[string]string // JSON 顶层字段以此开头
+	Text         string            // 整条记录的 JSON 里包含这段文字（不区分大小写）
+	Limit        int               // <=0 表示不限
+}
+
+// Finder 是支持条件查询的存储（PostgreSQL 和本地文件都支持）。
+type Finder interface {
+	Find(ctx context.Context, kind, ws string, f Find) ([]Doc, error)
+}
+
+// FindIn 按条件查询，解析成 T（新的在前）。存储不支持条件查询时返回 ok=false。
+func FindIn[T any](ctx context.Context, c *Collection, f Find) (out []T, ok bool, err error) {
+	if c == nil {
+		return nil, false, nil
+	}
+	fd, ok := c.S.(Finder)
+	if !ok {
+		return nil, false, nil
+	}
+	docs, err := fd.Find(ctx, c.Kind, c.WS, f)
+	if err != nil {
+		return nil, true, err
+	}
+	out = make([]T, 0, len(docs))
+	for _, d := range docs {
+		var v T
+		if json.Unmarshal(d.Data, &v) == nil {
+			out = append(out, v)
+		}
+	}
+	return out, true, nil
+}
+
+// matchDoc 是 Find 在内存里的实现（本地文件存储用）。
+func matchDoc(d *Doc, f Find) bool {
+	at := d.CreatedAt
+	if f.TimeField != "" && (!f.Since.IsZero() || !f.Until.IsZero()) {
+		var m map[string]json.RawMessage
+		if json.Unmarshal(d.Data, &m) != nil || json.Unmarshal(m[f.TimeField], &at) != nil {
+			return false
+		}
+	}
+	if !f.Since.IsZero() && at.Before(f.Since) {
+		return false
+	}
+	if !f.Until.IsZero() && !at.Before(f.Until) {
+		return false
+	}
+	if f.Text != "" && !strings.Contains(strings.ToLower(string(d.Data)), strings.ToLower(f.Text)) {
+		return false
+	}
+	if len(f.Equal) == 0 && len(f.Prefix) == 0 {
+		return true
+	}
+	var m map[string]any
+	if json.Unmarshal(d.Data, &m) != nil {
+		return false
+	}
+	text := func(k string) string {
+		v, ok := m[k]
+		if !ok || v == nil {
+			return ""
+		}
+		if s, ok := v.(string); ok {
+			return s
+		}
+		return fmt.Sprint(v)
+	}
+	for k, v := range f.Equal {
+		if text(k) != v {
+			return false
+		}
+	}
+	for k, v := range f.Prefix {
+		if !strings.HasPrefix(text(k), v) {
+			return false
+		}
+	}
+	return true
 }

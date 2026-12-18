@@ -149,6 +149,26 @@ func (s *FileStore) List(_ context.Context, kind, ws string, limit int) ([]Doc, 
 	return out, nil
 }
 
+// Find 按条件查询（新的在前）。
+func (s *FileStore) Find(_ context.Context, kind, ws string, f Find) ([]Doc, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, err := s.loadLocked(s.file(kind, ws))
+	if err != nil {
+		return nil, err
+	}
+	var out []Doc
+	for _, d := range sorted(m) {
+		if matchDoc(d, f) {
+			out = append(out, *d)
+			if f.Limit > 0 && len(out) >= f.Limit {
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
 func (s *FileStore) Delete(_ context.Context, kind, ws, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

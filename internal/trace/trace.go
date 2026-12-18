@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -233,18 +234,95 @@ type Metrics struct {
 	Positive     float64        `json:"positiveRate"`
 	Tools        []ToolStat     `json:"tools"`
 	ByAgent      map[string]int `json:"byAgent"`
+	// Truncated 表示时间段内运行太多，只统计了最近的一部分。
+	Truncated bool `json:"truncated,omitempty"`
 }
 
-// Summary 汇总 since 之后的对话类运行。
+// Summary 汇总 since 之后的对话类运行（只看内存里最近的记录）。
 func (s *Store) Summary(since time.Time) Metrics {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	return summarize(s.records, since)
+}
+
+// maxHistory 是从数据库读历史记录时一次最多读的条数，防止很长的时间段把内存撑爆。
+const maxHistory = 50000
+
+// covers 表示内存里的记录覆盖了 since 之后的全部运行（内存没装满，或最早一条比 since 还早）。
+func (s *Store) covers(since time.Time) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if len(s.records) < s.limit {
+		return true
+	}
+	return !since.IsZero() && len(s.records) > 0 && !s.records[0].StartedAt.After(since)
+}
+
+// SummaryCtx 和 Summary 一样，但时间段超出内存里的记录时从数据库读，统计不受内存条数限制。
+// 返回的 Truncated 表示时间段内的运行超过了 maxHistory 条，只统计了最近的部分。
+func (s *Store) SummaryCtx(ctx context.Context, since time.Time) Metrics {
+	if s.covers(since) {
+		return s.Summary(since)
+	}
+	recs, ok, err := store.FindIn[Record](ctx, s.col, store.Find{Since: since, TimeField: "startedAt", Limit: maxHistory})
+	if !ok || err != nil {
+		return s.Summary(since)
+	}
+	m := summarize(recs, since)
+	m.Truncated = len(recs) >= maxHistory
+	return m
+}
+
+// SearchCtx 和 Search 一样，但查的时间段超出内存里的记录时从数据库查。
+func (s *Store) SearchCtx(ctx context.Context, f Filter) []Record {
+	if s.covers(f.Since) {
+		return s.Search(f)
+	}
+	q := store.Find{Since: f.Since, TimeField: "startedAt", Text: strings.TrimSpace(f.Keyword), Equal: map[string]string{}, Limit: f.Limit}
+	if f.Kind != "" {
+		q.Equal["kind"] = f.Kind
+	}
+	if f.Feedback != 0 {
+		q.Equal["feedback"] = strconv.Itoa(f.Feedback)
+	}
+	if f.Status != "" || q.Text != "" {
+		// 状态（成功/失败/拒绝各含多个取值）和关键字的精确匹配在下面做，多取一些
+		q.Limit = 0
+		if f.Limit > 0 {
+			q.Limit = min(f.Limit*10, maxHistory)
+		}
+	}
+	recs, ok, err := store.FindIn[Record](ctx, s.col, q)
+	if !ok || err != nil {
+		return s.Search(f)
+	}
+	// 复用内存检索的过滤逻辑
+	tmp := &Store{records: make([]Record, 0, len(recs))}
+	for i := len(recs) - 1; i >= 0; i-- {
+		tmp.records = append(tmp.records, recs[i])
+	}
+	return tmp.Search(f)
+}
+
+// GetCtx 和 Get 一样，内存里没有时到数据库里找（较早的运行）。
+func (s *Store) GetCtx(ctx context.Context, id string) (Record, bool) {
+	if r, ok := s.Get(id); ok {
+		return r, true
+	}
+	var r Record
+	if id == "" || s.col.Get(ctx, id, &r) != nil {
+		return Record{}, false
+	}
+	return r, true
+}
+
+func summarize(records []Record, since time.Time) Metrics {
 	m := Metrics{ByAgent: map[string]int{}}
 	var lat []int64
 	ok, cited, pos := 0, 0, 0
 	tools := map[string]*ToolStat{}
 	toolMS := map[string]int64{}
-	for _, r := range s.records {
+	for _, r := range records {
 		if r.StartedAt.Before(since) || r.Kind == "eval" {
 			continue
 		}

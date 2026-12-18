@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -84,6 +86,60 @@ func (s *PGStore) List(ctx context.Context, kind, ws string, limit int) ([]Doc, 
 		out = append(out, d)
 	}
 	return out, rows.Err()
+}
+
+// Find 按条件查询（新的在前），过滤都在数据库里做，用的是 (kind, workspace_id, created_at) 索引。
+func (s *PGStore) Find(ctx context.Context, kind, ws string, f Find) ([]Doc, error) {
+	q := `SELECT id, data, created_at, updated_at FROM app_records WHERE kind=$1 AND workspace_id=$2`
+	args := []any{kind, ws}
+	arg := func(v any) string {
+		args = append(args, v)
+		return fmt.Sprintf("$%d", len(args))
+	}
+	at := "created_at"
+	if f.TimeField != "" {
+		at = `(data->>` + arg(f.TimeField) + `)::timestamptz`
+	}
+	if !f.Since.IsZero() {
+		q += ` AND ` + at + ` >= ` + arg(f.Since)
+	}
+	if !f.Until.IsZero() {
+		q += ` AND ` + at + ` < ` + arg(f.Until)
+	}
+	for k, v := range f.Equal {
+		q += ` AND data->>` + arg(k) + ` = ` + arg(v)
+	}
+	for k, v := range f.Prefix {
+		q += ` AND starts_with(data->>` + arg(k) + `, ` + arg(v) + `)`
+	}
+	if f.Text != "" {
+		q += ` AND data::text ILIKE ` + arg("%"+likeEscape(f.Text)+"%")
+	}
+	q += ` ORDER BY created_at DESC, id DESC`
+	if f.Limit > 0 {
+		q += ` LIMIT ` + arg(f.Limit)
+	}
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Doc
+	for rows.Next() {
+		var d Doc
+		var data []byte
+		if err := rows.Scan(&d.ID, &data, &d.CreatedAt, &d.UpdatedAt); err != nil {
+			return nil, err
+		}
+		d.Data = data
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// likeEscape 转义 LIKE 里的通配符，用户输入的 % 和 _ 按原样匹配。
+func likeEscape(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }
 
 func (s *PGStore) Delete(ctx context.Context, kind, ws, id string) error {

@@ -114,7 +114,7 @@ func (s *Server) feedback(w http.ResponseWriter, r *http.Request, c *call) {
 		return
 	}
 	// 差评自动进入「待补评测」清单，补上期望结果后进评测集，防止同样的问题再犯
-	if rec, ok := c.RT.Traces.Get(r.PathValue("id")); ok && req.Score < 0 && rec.Kind == "chat" {
+	if rec, ok := c.RT.Traces.GetCtx(r.Context(), r.PathValue("id")); ok && req.Score < 0 && rec.Kind == "chat" {
 		if _, _, err := s.addFeedbackCase(r.Context(), c.WS, rec, actorName(c.P.User)); err != nil {
 			slog.Warn("差评加入待补评测失败", "err", err)
 		}
@@ -385,7 +385,7 @@ func (s *Server) traces(w http.ResponseWriter, r *http.Request, c *call) {
 		f.Since = time.Now().Add(-time.Duration(h) * time.Hour)
 	}
 	f.Feedback, _ = strconv.Atoi(q.Get("feedback"))
-	out := c.RT.Traces.Search(f)
+	out := c.RT.Traces.SearchCtx(r.Context(), f)
 	if out == nil {
 		out = []trace.Record{}
 	}
@@ -393,7 +393,7 @@ func (s *Server) traces(w http.ResponseWriter, r *http.Request, c *call) {
 }
 
 func (s *Server) traceGet(w http.ResponseWriter, r *http.Request, c *call) {
-	rec, ok := c.RT.Traces.Get(r.PathValue("id"))
+	rec, ok := c.RT.Traces.GetCtx(r.Context(), r.PathValue("id"))
 	if !ok {
 		writeErr(w, 404, errors.New("运行记录不存在"))
 		return
@@ -406,7 +406,7 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request, c *call) {
 	if hours <= 0 {
 		hours = 24 * 7
 	}
-	writeJSON(w, 200, c.RT.Traces.Summary(time.Now().Add(-time.Duration(hours)*time.Hour)))
+	writeJSON(w, 200, c.RT.Traces.SummaryCtx(r.Context(), time.Now().Add(-time.Duration(hours)*time.Hour)))
 }
 
 func resultOf(err error) string {

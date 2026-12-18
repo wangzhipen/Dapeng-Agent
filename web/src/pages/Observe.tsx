@@ -8,6 +8,8 @@ const WINDOWS = [
   ['24', '近 24 小时'],
   ['168', '近 7 天'],
   ['720', '近 30 天'],
+  ['2160', '近 90 天'],
+  ['8760', '近一年'],
 ] as const
 
 const statusName: Record<string, string> = {
@@ -89,7 +91,7 @@ export default function ObservePage() {
 
       {m && (
         <div className="stats">
-          <div className="stat"><small>{windowName}运行</small><b>{m.runs}</b></div>
+          <div className="stat"><small>{windowName}运行</small><b>{m.runs}</b>{m.truncated && <small className="muted">太多了，只统计了最近 5 万次</small>}</div>
           <div className="stat"><small>成功率</small><b>{m.finished ? pct(m.successRate) : '-'}</b>{(!!m.pending || !!m.declined) && <small className="muted">{[m.pending ? `${m.pending} 次进行中或等确认` : '', m.declined ? `${m.declined} 次被用户拒绝或停止` : ''].filter(Boolean).join('，')}，不计入</small>}</div>
           <div className="stat"><small>平均延迟</small><b className="nowrap">{fmtMs(Math.round(m.avgLatencyMs))}</b><small className="muted">P95 {fmtMs(m.p95LatencyMs)}</small></div>
           <div className="stat"><small>平均 token</small><b>{Math.round(m.avgTokens)}</b></div>

@@ -93,7 +93,7 @@ func (s *Server) evalFeedbackAdd(w http.ResponseWriter, r *http.Request, c *call
 		writeErr(w, 400, err)
 		return
 	}
-	rec, ok := c.RT.Traces.Get(req.TraceID)
+	rec, ok := c.RT.Traces.GetCtx(r.Context(), req.TraceID)
 	if !ok || rec.Kind != "chat" || strings.TrimSpace(rec.Question) == "" {
 		writeErr(w, 404, errors.New("对话记录不存在"))
 		return
