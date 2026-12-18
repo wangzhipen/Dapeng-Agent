@@ -1,11 +1,20 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api, ApiError, type Me } from '../api'
 
 export function LoginPage({ onDone }: { onDone: (me: Me) => void }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [err, setErr] = useState('')
+  // 单点登录失败时服务端带着原因跳回来（?sso_error=…）
+  const [err, setErr] = useState(() => new URLSearchParams(window.location.search).get('sso_error') ?? '')
   const [busy, setBusy] = useState(false)
+  const [sso, setSso] = useState<{ name: string; url: string } | null>(null)
+
+  useEffect(() => {
+    api.get<{ oidc?: { name: string; url: string } }>('/api/auth/options').then((o) => setSso(o.oidc ?? null), () => {})
+    if (new URLSearchParams(window.location.search).has('sso_error')) {
+      window.history.replaceState(null, '', window.location.pathname + window.location.hash)
+    }
+  }, [])
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -35,6 +44,12 @@ export function LoginPage({ onDone }: { onDone: (me: Me) => void }) {
           </div>
         </div>
         <h3>登录</h3>
+        {sso && (
+          <>
+            <a className="button primary sso-btn" href={sso.url}>使用{sso.name}登录</a>
+            <div className="auth-divider"><span>或用平台账号密码</span></div>
+          </>
+        )}
         <label className="field">
           邮箱
           <input type="email" autoComplete="username" autoFocus value={email} onChange={(e) => setEmail(e.target.value)} />
@@ -44,7 +59,7 @@ export function LoginPage({ onDone }: { onDone: (me: Me) => void }) {
           <input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
         </label>
         {err && <div className="error">{err}</div>}
-        <button className="primary" type="submit" disabled={busy}>
+        <button className={sso ? '' : 'primary'} type="submit" disabled={busy}>
           {busy ? '登录中…' : '登录'}
         </button>
         <p className="muted small">忘记密码请联系平台管理员重置。</p>

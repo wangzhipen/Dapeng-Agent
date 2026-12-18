@@ -37,6 +37,7 @@ type Server struct {
 	evalMu sync.Mutex
 	mx     *metrics
 	lim    *limiter
+	oidc   *oidcProvider // 企业单点登录，未配置时为 nil
 }
 
 // call 是一次已通过认证的请求的上下文。
@@ -83,6 +84,9 @@ func actorName(u auth.User) string {
 // Handler 返回路由。
 func (s *Server) Handler() http.Handler {
 	s.mx, s.lim = newMetrics(), newLimiter()
+	if c := oidcFromEnv(); c != nil {
+		s.oidc = &oidcProvider{cfg: c, client: &http.Client{Timeout: 20 * time.Second}}
+	}
 	trustProxy.Store(s.App.Cfg.TrustProxy)
 	mux := http.NewServeMux()
 	// ws 注册空间级接口：需要登录，并且在当前空间里至少有 min 角色
@@ -96,6 +100,9 @@ func (s *Server) Handler() http.Handler {
 	// 登录和账号
 	mux.HandleFunc("POST /api/auth/login", s.login)
 	mux.HandleFunc("POST /api/auth/logout", s.logout)
+	mux.HandleFunc("GET /api/auth/options", s.authOptions)
+	mux.HandleFunc("GET /api/auth/oidc/start", s.oidcStart)
+	mux.HandleFunc("GET /api/auth/oidc/callback", s.oidcCallback)
 	user("GET /api/me", s.me)
 	user("POST /api/me/password", s.changePassword)
 	user("GET /api/me/keys", s.listKeys)

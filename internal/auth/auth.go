@@ -534,6 +534,59 @@ func (s *Service) Login(ctx context.Context, email, password, ip, ua string) (st
 	return token, u.Public(), nil
 }
 
+// ExternalLogin 是企业单点登录（OIDC）验证过身份后的登录参数。
+type ExternalLogin struct {
+	Email, Name, IP, UA string
+	// AutoCreate 为 true 时，第一次登录的人自动建账号并加入 Workspace（角色 Role）；否则要先由管理员添加。
+	AutoCreate bool
+	Workspace  string
+	Role       Role
+}
+
+// LoginExternal 给已经由身份提供方验证过的邮箱创建会话（不校验密码），返回令牌明文；created 表示新建了账号。
+// 自动建的账号密码是随机的，只能用单点登录进来，管理员可以在用户管理里重置密码。
+func (s *Service) LoginExternal(ctx context.Context, in ExternalLogin) (token string, u User, created bool, err error) {
+	email := normEmail(in.Email)
+	if !reEmail.MatchString(email) {
+		return "", User{}, false, fmt.Errorf("%w: 身份提供方没有给出有效邮箱", ErrInvalid)
+	}
+	var ok bool
+	if u, ok = s.UserByEmail(email); !ok {
+		if !in.AutoCreate {
+			return "", User{}, false, fmt.Errorf("%w：%s 还没有平台账号，请联系管理员添加", ErrBadCredentials, email)
+		}
+		if u, err = s.CreateUser(ctx, email, in.Name, randomPassword(), false); err != nil {
+			return "", User{}, false, err
+		}
+		created = true
+		ws, role := in.Workspace, in.Role
+		if ws == "" {
+			ws = DefaultWorkspace
+		}
+		if !role.Valid() {
+			role = RoleViewer
+		}
+		if err := s.SetMember(ctx, ws, u.ID, role); err != nil && !errors.Is(err, ErrNotFound) {
+			return "", User{}, true, err
+		}
+	}
+	s.mu.RLock()
+	full := *s.users[u.ID]
+	s.mu.RUnlock()
+	if full.Disabled {
+		return "", User{}, created, ErrDisabled
+	}
+	token = "dps_" + randomHex(24)
+	now := s.Now().UTC()
+	sess := &Session{ID: hashToken(token), UserID: full.ID, CreatedAt: now, ExpiresAt: now.Add(s.SessionTTL), IP: in.IP, UserAgent: truncate(in.UA, 200)}
+	if err := s.st.Put(ctx, kindSession, store.Global, sess.ID, sess); err != nil {
+		return "", User{}, created, err
+	}
+	_ = s.update(ctx, full.ID, func(x *User) { x.LastLoginAt = &now })
+	full.LastLoginAt = &now
+	return token, full.Public(), created, nil
+}
+
 var dummyHash, _ = func() (string, error) {
 	b, err := bcrypt.GenerateFromPassword([]byte("dummy-password-1"), bcrypt.DefaultCost)
 	return string(b), err

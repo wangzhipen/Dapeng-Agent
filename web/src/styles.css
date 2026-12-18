@@ -754,3 +754,9 @@ label.search input:focus { box-shadow: none; }
 /* 工作流大模型节点的流式输出 */
 .wf-partial { white-space: pre-wrap; font-size: 13px; max-height: 220px; overflow: auto; background: var(--panel); border-radius: 6px; padding: 8px 10px; margin: 6px 0 0 18px; }
 .wf-caret { display: inline-block; width: 7px; height: 1em; background: var(--primary); vertical-align: text-bottom; margin-left: 2px; animation: wf-pulse 1s ease-in-out infinite; }
+
+/* 单点登录 */
+.sso-btn { display: flex; justify-content: center; align-items: center; text-decoration: none; padding: 8px 14px; border-radius: var(--radius-sm); font-weight: 500; background: var(--primary); color: var(--on-primary); border: 1px solid var(--primary); }
+.sso-btn:hover { background: var(--primary-hover); }
+.auth-divider { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
+.auth-divider::before, .auth-divider::after { content: ''; flex: 1; border-top: 1px solid var(--border); }
