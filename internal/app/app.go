@@ -363,6 +363,9 @@ func (a *App) Runtime(ctx context.Context, ws string) (*Runtime, error) {
 	if err := rt.KB.AttachAccess(ctx, store.Of(a.Store, "kb_access", ws)); err != nil {
 		return nil, fmt.Errorf("读取知识库文档的可见范围: %w", err)
 	}
+	if err := rt.KB.AttachTopics(ctx, store.Of(a.Store, "kb_topics", ws)); err != nil {
+		return nil, fmt.Errorf("读取知识库文档的分类: %w", err)
+	}
 	if err := rt.KB.Attach(ctx, store.Of(a.Store, "kb_source", ws), store.Of(a.Store, "kb_config", ws), a.Reranker); err != nil {
 		return nil, fmt.Errorf("读取知识库检索配置: %w", err)
 	}
@@ -391,6 +394,7 @@ func (a *App) Runtime(ctx context.Context, ws string) (*Runtime, error) {
 		rt.Model.Set(BuildChat(*wm, a.Cfg.MockDelay))
 	}
 	rt.Agent = agent.New(rt.Model, rt.Tools, rt.Prompts, rt.Traces, a.profiles)
+	rt.Agent.Pending = store.Of(a.Store, "agent_pending", ws) // 等待确认的写操作，重启后仍可确认
 	rt.Agent.Now = func() time.Time { return time.Now().In(a.Loc) }
 	if rt.Workflows, err = workflow.NewEngine(a.defs, store.Of(a.Store, "workflow_run", ws)); err != nil {
 		return nil, err

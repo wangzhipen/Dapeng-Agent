@@ -302,6 +302,10 @@ func (kb *KB) Sandbox(ctx context.Context, chunk ChunkOptions) (*KB, error) {
 	for k, v := range kb.access {
 		sb.access[k] = v
 	}
+	sb.topics = make(map[string][]string, len(kb.topics))
+	for k, v := range kb.topics {
+		sb.topics[k] = v
+	}
 	kb.mu.RUnlock()
 	for _, s := range srcs {
 		if _, err := sb.ingest(ctx, s.Title, s.Source, s.Text, nil, true, time.Time{}); err != nil { // 沙箱要装下全部文档，检索时再按可见范围过滤

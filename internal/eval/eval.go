@@ -68,6 +68,10 @@ type CaseResult struct {
 	Error      string             `json:"error,omitempty"`
 	Tokens     int                `json:"tokens"`
 	DurationMS int64              `json:"durationMs"`
+	// Unverified 是回答里在资料中找不到的数字（仅提示，不计分）。
+	Unverified []string `json:"unverified,omitempty"`
+	// Verdict 是评审模型的意见，只有打开「模型评审」时才有。
+	Verdict *Verdict `json:"verdict,omitempty"`
 }
 
 // Summary 是一次评测的汇总。
@@ -82,6 +86,7 @@ type Summary struct {
 	AvgTokens     float64            `json:"avgTokens"`
 	Results       []CaseResult       `json:"results"`
 	StartedAt     time.Time          `json:"startedAt"`
+	Judged        bool               `json:"judged,omitempty"`
 }
 
 var (
@@ -91,10 +96,15 @@ var (
 
 // Run 用指定提示词版本跑完整个评测集。version 为空表示生效版本。
 func Run(ctx context.Context, a *agent.Agent, cases []Case, version string) Summary {
-	sum := Summary{PromptVersion: version, Model: a.Model.Name(), Cases: len(cases), Metrics: map[string]float64{}, StartedAt: time.Now().UTC()}
+	return RunWith(ctx, a, cases, version, Options{})
+}
+
+// RunWith 同 Run，可以打开模型评审。
+func RunWith(ctx context.Context, a *agent.Agent, cases []Case, version string, opt Options) Summary {
+	sum := Summary{PromptVersion: version, Model: a.Model.Name(), Cases: len(cases), Metrics: map[string]float64{}, StartedAt: time.Now().UTC(), Judged: opt.Judge}
 	counts := map[string]int{}
 	for _, c := range cases {
-		res, used := runCase(ctx, a, c, version)
+		res, used := runCase(ctx, a, c, version, opt)
 		if sum.PromptVersion == "" {
 			sum.PromptVersion = used
 		}
@@ -124,7 +134,7 @@ func Run(ctx context.Context, a *agent.Agent, cases []Case, version string) Summ
 	return sum
 }
 
-func runCase(ctx context.Context, a *agent.Agent, c Case, version string) (CaseResult, string) {
+func runCase(ctx context.Context, a *agent.Agent, c Case, version string, opt Options) (CaseResult, string) {
 	res := CaseResult{ID: c.ID, Question: c.Question, Checks: map[string]float64{}}
 	run, err := a.Chat(ctx, agent.Input{Agent: c.Agent, Question: c.Question, PromptVersion: version, DryRunWrites: true, Kind: "eval"}, nil)
 	if err != nil {
@@ -140,6 +150,15 @@ func runCase(ctx context.Context, a *agent.Agent, c Case, version string) (CaseR
 		}
 	}
 	res.Checks = Score(c.Expect, run.Answer, run.ToolsUsed, run.Citations)
+	res.Unverified = run.Unverified
+	if opt.Judge && !c.Expect.Refuse {
+		if v := Judge(ctx, a.Model, c.Question, run.Answer, run.Messages); v != nil {
+			res.Verdict = v
+			if v.Error == "" {
+				res.Checks["faithful"] = v.Score
+			}
+		}
+	}
 	res.Score, res.Pass = aggregate(res.Checks)
 	return res, run.PromptVersion
 }
@@ -206,7 +225,7 @@ func aggregate(checks map[string]float64) (float64, bool) {
 	total, pass := 0.0, true
 	for k, v := range checks {
 		total += v
-		if (k == "keywords" && v < 0.6) || (k != "keywords" && v < 1) {
+		if (k == "keywords" && v < 0.6) || (k == "faithful" && v < 0.7) || (k != "keywords" && k != "faithful" && v < 1) {
 			pass = false
 		}
 	}
@@ -255,7 +274,7 @@ func Compare(sums []Summary) string {
 	pct := func(x float64) string { return fmt.Sprintf("%.0f%%", x*100) }
 	row("通过率", func(s Summary) string { return pct(s.PassRate) })
 	row("平均得分", func(s Summary) string { return fmt.Sprintf("%.3f", s.AvgScore) })
-	names := map[string]string{"tool": "工具选择准确率", "retrieval": "检索召回率", "keywords": "关键词命中率", "citation": "引用率", "refusal": "拒答正确率", "no_false_refusal": "不误拒率"}
+	names := map[string]string{"tool": "工具选择准确率", "retrieval": "检索召回率", "keywords": "关键词命中率", "citation": "引用率", "refusal": "拒答正确率", "no_false_refusal": "不误拒率", "faithful": "忠实度（模型评审）"}
 	for _, m := range metrics {
 		label := names[m]
 		if label == "" {

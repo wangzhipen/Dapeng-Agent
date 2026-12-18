@@ -21,7 +21,6 @@ import (
 	"github.com/wangzhipen/Dapeng-Agent/internal/auth"
 	"github.com/wangzhipen/Dapeng-Agent/internal/docparse"
 	"github.com/wangzhipen/Dapeng-Agent/internal/eval"
-	"github.com/wangzhipen/Dapeng-Agent/internal/llm"
 	"github.com/wangzhipen/Dapeng-Agent/internal/prompt"
 	"github.com/wangzhipen/Dapeng-Agent/internal/rag"
 	"github.com/wangzhipen/Dapeng-Agent/internal/trace"
@@ -52,10 +51,10 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request, c *call) {
 }
 
 type chatReq struct {
-	Agent         string        `json:"agent"`
-	Question      string        `json:"question"`
-	History       []llm.Message `json:"history"`
-	PromptVersion string        `json:"promptVersion"`
+	Agent         string       `json:"agent"`
+	Question      string       `json:"question"`
+	History       []agent.Turn `json:"history"`
+	PromptVersion string       `json:"promptVersion"`
 }
 
 func (s *Server) chat(w http.ResponseWriter, r *http.Request, c *call) {
@@ -141,8 +140,13 @@ func (s *Server) kbAdd(w http.ResponseWriter, r *http.Request, c *call) {
 		Text   string      `json:"text"`
 		Tags   []string    `json:"tags"`
 		Access *rag.Access `json:"access"` // 可选：导入时就限制可见范围
+		Topics []string    `json:"topics"` // 可选：导入时就设置分类
 	}
 	if err := decode(r, &req); err != nil {
+		writeErr(w, 400, err)
+		return
+	}
+	if _, err := rag.NormalizeTopics(req.Topics); err != nil {
 		writeErr(w, 400, err)
 		return
 	}
@@ -155,6 +159,9 @@ func (s *Server) kbAdd(w http.ResponseWriter, r *http.Request, c *call) {
 	doc, err := c.RT.KB.Ingest(r.Context(), req.Title, req.Source, req.Text, req.Tags)
 	if err == nil {
 		doc, err = s.applyAccess(r, c, doc, req.Access)
+	}
+	if err == nil {
+		doc, err = s.applyTopics(r, c, doc, req.Topics)
 	}
 	detail := req.Source
 	if doc.Redacted > 0 {
@@ -199,6 +206,11 @@ func (s *Server) kbUpload(w http.ResponseWriter, r *http.Request, c *call) {
 	if title == "" {
 		title = strings.TrimSuffix(name, path.Ext(name))
 	}
+	topics, err := rag.NormalizeTopics(strings.FieldsFunc(r.FormValue("topics"), func(r rune) bool { return r == ',' || r == '，' || r == ' ' }))
+	if err != nil {
+		writeErr(w, 400, err)
+		return
+	}
 	var access *rag.Access
 	if v := strings.TrimSpace(r.FormValue("access")); v != "" {
 		access = &rag.Access{}
@@ -214,6 +226,9 @@ func (s *Server) kbUpload(w http.ResponseWriter, r *http.Request, c *call) {
 	doc, err := c.RT.KB.Ingest(r.Context(), title, "upload/"+name, parsed.Text, nil)
 	if err == nil {
 		doc, err = s.applyAccess(r, c, doc, access)
+	}
+	if err == nil {
+		doc, err = s.applyTopics(r, c, doc, topics)
 	}
 	detail := fmt.Sprintf("%s，%d 字节，%d 字", parsed.Kind, len(data), utf8.RuneCountInString(parsed.Text))
 	if doc.Redacted > 0 {
@@ -238,6 +253,18 @@ func (s *Server) applyAccess(r *http.Request, c *call, doc rag.Document, a *rag.
 		return doc, err
 	}
 	doc.Access = &got
+	return doc, nil
+}
+
+// applyTopics 在导入后设置分类（和已有的补充分类合并，重新导入同一文档不会丢掉管理员加过的分类）。
+func (s *Server) applyTopics(r *http.Request, c *call, doc rag.Document, topics []string) (rag.Document, error) {
+	if len(topics) > 0 {
+		merged := append(c.RT.KB.ExtraTopics(doc.ID), topics...)
+		if _, err := c.RT.KB.SetTopics(r.Context(), doc.ID, merged); err != nil {
+			return doc, err
+		}
+	}
+	doc.Topics, doc.Extra = c.RT.KB.TopicsOf(doc), c.RT.KB.ExtraTopics(doc.ID)
 	return doc, nil
 }
 
@@ -272,6 +299,38 @@ func (s *Server) kbSetAccess(w http.ResponseWriter, r *http.Request, c *call) {
 	default:
 		writeJSON(w, 200, a)
 	}
+}
+
+// kbSetTopics 修改文档补充的分类（智能体按分类限定知识范围）。
+func (s *Server) kbSetTopics(w http.ResponseWriter, r *http.Request, c *call) {
+	var req struct {
+		Topics []string `json:"topics"`
+	}
+	if err := decode(r, &req); err != nil {
+		writeErr(w, 400, err)
+		return
+	}
+	id := r.PathValue("id")
+	d, ok := c.RT.KB.Doc(id)
+	if !ok || !c.RT.KB.CanSee(r.Context(), id) {
+		writeErr(w, 404, rag.ErrDocNotFound)
+		return
+	}
+	topics, err := c.RT.KB.SetTopics(r.Context(), id, req.Topics)
+	detail := strings.Join(req.Topics, "、")
+	if err == nil {
+		detail = strings.Join(topics, "、")
+	}
+	if detail == "" {
+		detail = "清除补充的分类"
+	}
+	c.audit(s, r, "kb.topics", d.Title, detail, err)
+	if err != nil {
+		writeErr(w, 400, err)
+		return
+	}
+	d.Topics, d.Extra = c.RT.KB.TopicsOf(d), topics
+	writeJSON(w, 200, map[string]any{"topics": d.Topics, "extraTopics": d.Extra})
 }
 
 func accessText(a rag.Access) string {

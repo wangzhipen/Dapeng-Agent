@@ -167,6 +167,7 @@ func (s *Server) Handler() http.Handler {
 	ws("POST /api/kb/upload", m, s.kbUpload)
 	ws("DELETE /api/kb/docs/{id}", m, s.kbDelete)
 	ws("PUT /api/kb/docs/{id}/access", a, s.kbSetAccess)
+	ws("PUT /api/kb/docs/{id}/topics", a, s.kbSetTopics)
 	ws("GET /api/notify/channels", m, s.notifyList)
 	ws("POST /api/notify/channels", a, s.notifySave)
 	ws("PUT /api/notify/channels/{id}", a, s.notifySave)

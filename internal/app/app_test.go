@@ -103,6 +103,50 @@ func TestWriteToolNeedsConfirmation(t *testing.T) {
 	}
 }
 
+// 等待确认的写操作在服务重启后仍然可以确认：新的运行时从持久化里恢复断点继续执行。
+func TestPendingConfirmSurvivesRestart(t *testing.T) {
+	a := newTestApp(t)
+	ctx := context.Background()
+	run, err := a.Agent.Chat(ctx, agent.Input{Agent: "helpdesk", Question: "帮我创建工单：打印机卡纸了"}, nil)
+	if err != nil || run.Status != "waiting_confirm" {
+		t.Fatalf("应等待确认：%v %+v", err, run)
+	}
+	old := a.Agent
+	fresh := agent.New(old.Model, old.Tools, old.Prompts, old.Traces, old.ListProfiles())
+	fresh.Pending = old.Pending
+	if _, ok := fresh.Waiting(run.ID); !ok {
+		t.Fatal("重启后应能查到等待确认的运行")
+	}
+	before := len(a.Biz.Tickets())
+	got, err := fresh.Confirm(ctx, run.ID, true, nil)
+	if err != nil || got.Status != "done" {
+		t.Fatalf("重启后确认应完成：%v %+v", err, got)
+	}
+	if after := len(a.Biz.Tickets()); after != before+1 {
+		t.Fatalf("工单数 %d → %d，应新增 1 张", before, after)
+	}
+	if _, err := fresh.Confirm(ctx, run.ID, true, nil); err == nil {
+		t.Fatal("同一个操作不能确认两次")
+	}
+	if _, err := old.Confirm(ctx, run.ID, true, nil); err == nil {
+		t.Fatal("旧运行时里的同一个操作也不能再确认")
+	}
+}
+
+// 运维助手的知识范围是 ops：问报销制度时检索不到 finance 目录的文档。
+func TestAgentKnowledgeScope(t *testing.T) {
+	a := newTestApp(t)
+	run, err := a.Agent.Chat(context.Background(), agent.Input{Agent: "ops", Question: "出差去上海，住宿每晚最多报销多少？"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range run.Citations {
+		if !strings.HasPrefix(h.Source, "ops/") {
+			t.Fatalf("运维助手不应引用范围外的文档：%s", h.Source)
+		}
+	}
+}
+
 func TestRefusesWithoutKnowledge(t *testing.T) {
 	a := newTestApp(t)
 	run, err := a.Agent.Chat(context.Background(), agent.Input{Agent: "helpdesk", Question: "公司年会在哪个酒店？"}, nil)

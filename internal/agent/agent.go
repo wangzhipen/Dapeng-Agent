@@ -26,6 +26,7 @@ import (
 	"github.com/wangzhipen/Dapeng-Agent/internal/llm"
 	"github.com/wangzhipen/Dapeng-Agent/internal/prompt"
 	"github.com/wangzhipen/Dapeng-Agent/internal/rag"
+	"github.com/wangzhipen/Dapeng-Agent/internal/store"
 	"github.com/wangzhipen/Dapeng-Agent/internal/tools"
 	"github.com/wangzhipen/Dapeng-Agent/internal/trace"
 )
@@ -39,6 +40,8 @@ type Profile struct {
 	Tools       []string `yaml:"tools" json:"tools"`
 	Examples    []string `yaml:"examples" json:"examples"`
 	MaxSteps    int      `yaml:"max_steps" json:"maxSteps"`
+	// Knowledge 是知识范围：只检索这些分类的文档（分类默认是文档所在目录，管理员可以在知识库页面补充）。为空表示整个知识库。
+	Knowledge []string `yaml:"knowledge" json:"knowledge,omitempty"`
 }
 
 // LoadProfiles 读取 agents.yaml。
@@ -74,8 +77,9 @@ type PendingCall struct {
 	Args    map[string]any `json:"args"`
 	Summary string         `json:"summary"`
 	// Similar 是疑似重复的已有记录（例如相同的未关闭工单），确认卡片上提示用户。
-	Similar   []tools.Similar `json:"similar,omitempty"`
-	remaining []llm.ToolCall
+	Similar []tools.Similar `json:"similar,omitempty"`
+	// Remaining 是同一轮里排在它后面、还没处理的工具调用，确认后接着处理。
+	Remaining []llm.ToolCall `json:"remaining,omitempty"`
 }
 
 // Run 是一次运行的状态。
@@ -89,17 +93,19 @@ type Run struct {
 	Pending       *PendingCall   `json:"pending,omitempty"`
 	DryRunCalls   []llm.ToolCall `json:"dryRunCalls,omitempty"`
 	ToolsUsed     []string       `json:"toolsUsed"`
-	Messages      []llm.Message  `json:"-"`
-	Trace         trace.Record   `json:"-"`
-	profile       Profile
-	step          int
-	started       time.Time
+	// Unverified 是回答里在引用、工具结果和对话中都找不到的数字（可能是模型推算或编的），页面上提示用户核对。
+	Unverified []string      `json:"unverified,omitempty"`
+	Messages   []llm.Message `json:"-"`
+	Trace      trace.Record  `json:"-"`
+	profile    Profile
+	step       int
+	started    time.Time
 }
 
 // Input 是一次对话的输入。
 type Input struct {
 	Agent         string
-	History       []llm.Message // 之前的 user/assistant 消息（不含 system）
+	History       []Turn // 之前的 user/assistant 消息（不含 system）
 	Question      string
 	PromptVersion string // 为空用生效版本；评测时指定版本做 A/B 对比
 	// DryRunWrites：写操作不执行也不等待确认，只记录“打算调用”（评测用）。
@@ -122,8 +128,12 @@ type Agent struct {
 	// Now 用于测试。
 	Now func() time.Time
 
+	// Pending 保存等待确认的运行，服务重启后用户仍然可以确认或拒绝。为空时只放在内存里。
+	Pending *store.Collection
+
 	mu      sync.Mutex
 	waiting map[string]*Run
+	claimed map[string]bool // 正在处理确认的运行，防止同一个写操作被两个请求同时确认、执行两次
 }
 
 // New 创建运行时。
@@ -195,17 +205,7 @@ func (a *Agent) Chat(ctx context.Context, in Input, emit func(Event)) (*Run, err
 	if err != nil {
 		return nil, err
 	}
-	msgs := []llm.Message{{Role: "system", Content: system}}
-	// 只保留最近 10 轮历史，控制上下文长度
-	hist := in.History
-	if len(hist) > 20 {
-		hist = hist[len(hist)-20:]
-	}
-	for _, m := range hist {
-		if m.Role == "user" || m.Role == "assistant" {
-			msgs = append(msgs, llm.Message{Role: m.Role, Content: m.Content})
-		}
-	}
+	msgs := append([]llm.Message{{Role: "system", Content: system}}, historyMessages(in.History)...)
 	msgs = append(msgs, llm.Message{Role: "user", Content: q})
 	kind := in.Kind
 	if kind == "" {
@@ -222,15 +222,30 @@ func (a *Agent) Confirm(ctx context.Context, runID string, approve bool, emit fu
 	if emit == nil {
 		emit = func(Event) {}
 	}
+	if !a.claim(runID) {
+		return nil, ErrNoPending // 另一个请求正在处理同一个确认
+	}
+	defer a.unclaim(runID)
 	a.mu.Lock()
 	run, ok := a.waiting[runID]
 	if ok {
 		delete(a.waiting, runID)
 	}
 	a.mu.Unlock()
-	if !ok || run.Pending == nil {
-		return nil, errors.New("没有等待确认的操作（可能已处理或已过期）")
+	if a.Pending != nil {
+		// 以持久化的记录为准：内存里没有时（服务重启过）从这里恢复；记录已被删掉说明已经处理过
+		saved, found := a.loadPending(ctx, runID)
+		if !found {
+			return nil, ErrNoPending
+		}
+		if !ok {
+			run, ok = saved, true
+		}
 	}
+	if !ok || run.Pending == nil {
+		return nil, ErrNoPending
+	}
+	a.dropPending(runID)
 	pending := run.Pending
 	run.Pending = nil
 	run.Status = "running"
@@ -243,7 +258,7 @@ func (a *Agent) Confirm(ctx context.Context, runID string, approve bool, emit fu
 		run.Trace.Steps = append(run.Trace.Steps, trace.Step{Type: "approval", Name: pending.Tool, Input: pending.Call.Arguments, Approved: &approved, Risk: string(pending.Risk)})
 		emit(Event{Type: "tool_result", RunID: run.ID, Data: map[string]any{"id": pending.Call.ID, "tool": pending.Tool, "rejected": true}})
 	}
-	if a.handleCalls(ctx, run, pending.remaining, false, emit) {
+	if a.handleCalls(ctx, run, pending.Remaining, false, emit) {
 		return run, nil
 	}
 	return run, a.loop(ctx, run, false, emit)
@@ -252,9 +267,12 @@ func (a *Agent) Confirm(ctx context.Context, runID string, approve bool, emit fu
 // Waiting 返回等待确认的运行。
 func (a *Agent) Waiting(runID string) (*Run, bool) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	r, ok := a.waiting[runID]
-	return r, ok
+	a.mu.Unlock()
+	if ok {
+		return r, true
+	}
+	return a.loadPending(context.Background(), runID)
 }
 
 func (a *Agent) loop(ctx context.Context, run *Run, dryRun bool, emit func(Event)) error {
@@ -328,7 +346,7 @@ func (a *Agent) handleCalls(ctx context.Context, run *Run, calls []llm.ToolCall,
 				run.Messages = append(run.Messages, llm.Message{Role: "tool", ToolCallID: call.ID, Name: call.Name, Content: `{"status":"dry_run","message":"评测模式：写操作未执行。请告诉用户你将要执行的操作。"}`})
 				continue
 			}
-			run.Pending = &PendingCall{Call: call, Tool: call.Name, Risk: tool.Risk, Args: args, Summary: summarize(tool, args), remaining: append([]llm.ToolCall(nil), calls[i+1:]...)}
+			run.Pending = &PendingCall{Call: call, Tool: call.Name, Risk: tool.Risk, Args: args, Summary: summarize(tool, args), Remaining: append([]llm.ToolCall(nil), calls[i+1:]...)}
 			if tool.Dedupe != nil {
 				// 查重失败不影响确认流程，只是不提示
 				dctx, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -343,6 +361,7 @@ func (a *Agent) handleCalls(ctx context.Context, run *Run, calls []llm.ToolCall,
 			a.mu.Lock()
 			a.waiting[run.ID] = run
 			a.mu.Unlock()
+			a.savePending(run)
 			run.Trace.Status = "waiting_confirm"
 			run.Trace.DurationMS = time.Since(run.started).Milliseconds()
 			a.save(run)
@@ -374,7 +393,7 @@ func (a *Agent) toolError(run *Run, call llm.ToolCall, err error, emit func(Even
 }
 
 func (a *Agent) execute(ctx context.Context, run *Run, tool *tools.Tool, call llm.ToolCall, args map[string]any, approved *bool, emit func(Event)) {
-	tctx, cancel := context.WithTimeout(ctx, a.ToolTimeout)
+	tctx, cancel := context.WithTimeout(rag.WithScope(ctx, run.profile.Knowledge), a.ToolTimeout)
 	start := time.Now()
 	out, err := tool.Run(tctx, args)
 	cancel()
@@ -408,6 +427,12 @@ func (a *Agent) execute(ctx context.Context, run *Run, tool *tools.Tool, call ll
 }
 
 func (a *Agent) finish(run *Run, status string, err error, emit func(Event)) error {
+	if status == "done" && (len(run.Citations) > 0 || len(run.ToolsUsed) > 0) {
+		run.Unverified = UnverifiedNumbers(run.Answer, run.Messages, run.Citations)
+		if len(run.Unverified) > 0 {
+			run.Trace.Steps = append(run.Trace.Steps, trace.Step{Type: "check", Name: "数字核对", Output: "引用和查询结果里没有找到：" + strings.Join(run.Unverified, "、")})
+		}
+	}
 	run.Status = status
 	run.Trace.Status = status
 	run.Trace.Answer = run.Answer
@@ -421,7 +446,7 @@ func (a *Agent) finish(run *Run, status string, err error, emit func(Event)) err
 		emit(Event{Type: "error", RunID: run.ID, Data: err.Error()})
 		return err
 	}
-	emit(Event{Type: "done", RunID: run.ID, Data: map[string]any{"answer": run.Answer, "citations": run.Citations, "tokens": run.Trace.Tokens, "durationMs": run.Trace.DurationMS, "tools": run.ToolsUsed}})
+	emit(Event{Type: "done", RunID: run.ID, Data: map[string]any{"answer": run.Answer, "citations": run.Citations, "tokens": run.Trace.Tokens, "durationMs": run.Trace.DurationMS, "tools": run.ToolsUsed, "unverified": run.Unverified}})
 	return nil
 }
 

@@ -269,6 +269,7 @@ func (s *Server) evalRun(w http.ResponseWriter, r *http.Request, c *call) {
 		Prompt   string   `json:"prompt"`
 		Versions []string `json:"versions"`
 		Note     string   `json:"note"`
+		Judge    bool     `json:"judge"`
 	}
 	if err := decode(r, &req); err != nil {
 		writeErr(w, 400, err)
@@ -293,7 +294,7 @@ func (s *Server) evalRun(w http.ResponseWriter, r *http.Request, c *call) {
 	e := eval.NewExperiment(eval.KindPrompt, setName(req.Set), actorName(c.P.User), c.RT.Model.Name(), trimNote(req.Note))
 	e.Prompt = "assistant"
 	for _, v := range req.Versions {
-		e.Prompts = append(e.Prompts, eval.Run(r.Context(), c.RT.Agent, cases, v))
+		e.Prompts = append(e.Prompts, eval.RunWith(r.Context(), c.RT.Agent, cases, v, eval.Options{Judge: req.Judge}))
 	}
 	s.saveExperiment(r, c, &e)
 	writeJSON(w, 200, map[string]any{"id": e.ID, "summaries": e.Prompts, "markdown": e.Markdown, "best": e.Best})

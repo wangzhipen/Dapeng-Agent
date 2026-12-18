@@ -1,10 +1,13 @@
 # 业务智能体：每个智能体 = 一个系统提示词 + 一组允许使用的工具。
 # 按场景裁剪工具集，可以减少模型误调用，也便于做权限隔离。
+# knowledge 是知识范围：只检索这些分类的文档（分类默认是文档所在目录，页面上传的文档在「知识库 → 分类」里补充）。
+# 不写表示检索整个知识库。
 agents:
   - id: helpdesk
     name: 企业服务台
     description: 解答报销、请假、IT 等制度问题，查询和创建工单
     prompt: assistant
+    knowledge: [hr, finance, it, product]
     max_steps: 6
     tools: [knowledge_search, calculator, current_time, biz_ticket_get, biz_ticket_list, biz_ticket_create, biz_employee_find]
     examples:
@@ -17,6 +20,7 @@ agents:
     name: 运维助手
     description: 对接 Server-Planel 面板，查询主机状态与告警，按运维手册给建议
     prompt: ops-assistant
+    knowledge: [ops]
     max_steps: 6
     tools: [panel_list_hosts, panel_host_monitor, panel_alerts, knowledge_search, biz_ticket_create, current_time]
     examples:
@@ -29,6 +33,7 @@ agents:
     name: 订单助手
     description: 查询订单、解答售后规则、计算金额
     prompt: assistant
+    knowledge: [product, finance]
     max_steps: 6
     tools: [biz_order_get, knowledge_search, calculator, sql_tables, sql_query]
     examples:

@@ -76,6 +76,10 @@ type KB struct {
 	// access 是设置了可见范围的文档（见 access.go），accessCol 是它的持久化位置。
 	access    map[string]Access
 	accessCol *store.Collection
+
+	// topics 是管理员补充的文档分类（见 topics.go），topicCol 是它的持久化位置。
+	topics   map[string][]string
+	topicCol *store.Collection
 }
 
 // NewKB 创建知识库并从存储加载关键词索引。
@@ -295,6 +299,7 @@ func (kb *KB) Delete(ctx context.Context, docID string) error {
 		}
 	}
 	kb.forgetAccess(ctx, docID)
+	kb.forgetTopics(ctx, docID)
 	return kb.reload(ctx)
 }
 

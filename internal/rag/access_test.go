@@ -15,7 +15,7 @@ func TestAccessAllows(t *testing.T) {
 		ok   bool
 		want bool
 	}{
-		{Viewer{}, false, false},                                   // 定时任务、Webhook：看不到受限文档
+		{Viewer{}, false, false},                                    // 定时任务、Webhook：看不到受限文档
 		{Viewer{Role: "viewer", Email: "x@corp.test"}, true, false}, // 只读成员
 		{Viewer{Role: "viewer", Email: "HR@corp.test"}, true, true}, // 指定人员（邮箱不分大小写）
 		{Viewer{Role: "member"}, true, true},

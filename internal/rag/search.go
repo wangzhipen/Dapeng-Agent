@@ -107,6 +107,16 @@ func (kb *KB) search(ctx context.Context, query string, opt SearchOptions, debug
 	recall := max(opt.TopK*5, 20, opt.Candidates)
 	// 看不到的文档在召回时就去掉，连检索调试里也不出现；有受限文档时多召回一些，免得结果变少
 	see := kb.visibleFunc(ctx)
+	if in := kb.scopeFunc(ctx); in != nil {
+		// 智能体限定了知识范围：范围外的文档当作看不到；范围可能很窄，多召回一些
+		recall *= 2
+		if see == nil {
+			see = in
+		} else {
+			vis := see
+			see = func(id string) bool { return vis(id) && in(id) }
+		}
+	}
 	if see != nil {
 		recall *= 2
 	}

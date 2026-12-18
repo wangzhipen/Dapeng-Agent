@@ -31,6 +31,7 @@ export function PromptRun({ sets, versions, canRun }: { sets: EvalSet[]; version
   const [set, setSet] = useState('default')
   const [picked, setPicked] = useState<string[]>(versions)
   const [note, setNote] = useState('')
+  const [judge, setJudge] = useState(false)
   const [sums, setSums] = useState<EvalSummary[] | null>(null)
   const [id, setId] = useState('')
   const [detail, setDetail] = useState(0)
@@ -42,7 +43,7 @@ export function PromptRun({ sets, versions, canRun }: { sets: EvalSet[]; version
     setBusy(true)
     setErr('')
     try {
-      const r = await api.post<{ id: string; summaries: EvalSummary[] }>('/api/eval/run', { set, versions: ordered, note })
+      const r = await api.post<{ id: string; summaries: EvalSummary[] }>('/api/eval/run', { set, versions: ordered, note, judge })
       setSums(r.summaries)
       setId(r.id)
       setDetail(r.summaries.length - 1)
@@ -57,7 +58,7 @@ export function PromptRun({ sets, versions, canRun }: { sets: EvalSet[]; version
     <>
       <section className="card">
         <h3>提示词版本对比</h3>
-        <p className="muted small">同一组问题分别用几个提示词版本回答，按工具选择、检索召回、关键词、引用、拒答打分。写操作在评测时只演练不执行。</p>
+        <p className="muted small">同一组问题分别用几个提示词版本回答，按工具选择、检索召回、关键词、引用、拒答打分；勾选「模型评审忠实度」后，再让模型检查回答有没有编造资料里没有的内容。写操作在评测时只演练不执行。</p>
         <div className="inline-form">
           <SetPicker sets={sets} value={set} onChange={setSet} />
           <div className="field">
@@ -72,6 +73,10 @@ export function PromptRun({ sets, versions, canRun }: { sets: EvalSet[]; version
             </div>
           </div>
           <Note value={note} onChange={setNote} />
+          <label className="check" title="让对话模型检查回答里的数字、条件是否都能在检索片段和查询结果里找到依据；每条用例多一次模型调用，评测会慢一些">
+            <input type="checkbox" checked={judge} onChange={(e) => setJudge(e.target.checked)} />
+            模型评审忠实度
+          </label>
           <button className="primary" onClick={run} disabled={busy || ordered.length === 0 || ordered.length > 4 || !canRun}>{busy ? '评测中…' : '开始评测'}</button>
         </div>
         {ordered.length > 4 && <p className="error small">一次最多对比 4 个版本</p>}

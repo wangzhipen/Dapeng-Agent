@@ -263,6 +263,7 @@ export interface Profile {
   prompt: string
   tools: string[]
   examples: string[]
+  knowledge?: string[] // 知识范围：只检索这些分类的文档；为空表示整个知识库
 }
 export interface Hit {
   n: number
@@ -390,6 +391,8 @@ export interface Doc {
   createdAt: string
   redacted?: number // 这次导入自动遮盖的疑似密码、密钥处数
   access?: DocAccess // 可见范围；没有时空间里所有人可见
+  topics?: string[] // 全部分类：目录 + 导入标签 + 管理员补充的
+  extraTopics?: string[] // 管理员补充的分类
 }
 /** 文档可见范围：满足任一条件即可看到——角色不低于 minRole、邮箱在 users 里、是空间管理员 */
 export interface DocAccess {
@@ -554,6 +557,8 @@ export interface CaseResult {
   error?: string
   tokens: number
   durationMs: number
+  unverified?: string[]
+  verdict?: { score: number; reason?: string; issues?: string[]; error?: string }
 }
 export interface EvalSummary {
   promptVersion: string

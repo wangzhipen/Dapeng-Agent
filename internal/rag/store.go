@@ -26,6 +26,9 @@ type Document struct {
 	Redacted int `json:"redacted,omitempty"`
 	// Access 是文档的可见范围，只在文档列表接口里返回，不入库（单独保存，见 access.go）。
 	Access *Access `json:"access,omitempty"`
+	// Topics 是文档的全部分类（目录 + 标签 + 管理员补充的），Extra 是其中管理员补充的部分；只在文档列表接口里返回。
+	Topics []string `json:"topics,omitempty"`
+	Extra  []string `json:"extraTopics,omitempty"`
 }
 
 // Chunk 是文档切分后的一块。

@@ -29,6 +29,7 @@ interface Msg {
   citations?: Hit[]
   pending?: Pending | null
   meta?: { tokens?: number; durationMs?: number; promptVersion?: string }
+  unverified?: string[]
   error?: string
   stopped?: boolean
   feedback?: number
@@ -49,6 +50,16 @@ function argLabel(tools: ToolInfo[], tool: string, key: string): string {
     if (short && short.length <= 8) return short
   }
   return ARG_NAMES[key] ?? key
+}
+
+// toolData 把一轮回答里工具查到的数据整理成一段文字随历史发回去，追问时模型还能看到上一轮的查询结果。
+function toolData(m: Msg): string | undefined {
+  if (m.role !== 'assistant' || !m.tools?.length) return undefined
+  const parts = m.tools
+    .filter((t) => t.result !== undefined && !t.error && !t.rejected)
+    .map((t) => `${t.tool}(${JSON.stringify(t.args ?? {})}) → ${JSON.stringify(t.result)}`.slice(0, 1200))
+  const text = parts.join('\n').slice(0, 2000)
+  return text || undefined
 }
 
 export default function ChatPage() {
@@ -165,6 +176,7 @@ export default function ChatPage() {
           m.content = e.data.answer
           m.citations = e.data.citations ?? m.citations
           m.meta = { ...m.meta, tokens: e.data.tokens, durationMs: e.data.durationMs }
+          m.unverified = e.data.unverified ?? undefined
           m.pending = null
           break
         case 'error':
@@ -206,7 +218,7 @@ export default function ChatPage() {
     const question = (q ?? input).trim()
     if (!question || busy) return
     const prior = base ?? msgs
-    const history = prior.filter((m) => m.content && !m.pending).map((m) => ({ role: m.role, content: m.content }))
+    const history = prior.filter((m) => m.content && !m.pending).map((m) => ({ role: m.role, content: m.content, toolData: toolData(m) }))
     const now = new Date().toISOString()
     setMsgs([...prior, { role: 'user', content: question, createdAt: now }, { role: 'assistant', content: '', createdAt: now }])
     if (!q) setInput('')
@@ -289,6 +301,7 @@ export default function ChatPage() {
               <span className="hero-icon"><Icon name="sparkle" size={26} /></span>
               <div className="hero-title">{profile.name}</div>
               <p>{profile.description || '有什么可以帮你？'}</p>
+              {profile.knowledge?.length ? <p className="muted small">知识范围：只检索 {profile.knowledge.join('、')} 类文档</p> : null}
               <p className="small">试试这些问题：</p>
               <div className="examples">
                 {profile.examples.map((ex) => (
@@ -394,6 +407,11 @@ export default function ChatPage() {
                 </div>
               )}
               {m.citations && m.citations.length > 0 && <Citations hits={m.citations} answer={m.content} />}
+              {m.unverified && m.unverified.length > 0 && (
+                <div className="notice warn small" title="回答里的这些数字在引用资料和查询结果里都没有出现，可能是模型推算出来的，也可能是编的">
+                  请核对：回答中的 {m.unverified.join('、')} 在引用资料和查询结果里没有找到原文
+                </div>
+              )}
               {m.error && <div className="bubble error">出错了：{m.error}</div>}
               {m.stopped && <div className="muted small">已停止生成</div>}
               {m.role === 'assistant' && !busy && (m.meta?.durationMs !== undefined || m.stopped || m.error) && (

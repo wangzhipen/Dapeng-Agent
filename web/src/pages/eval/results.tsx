@@ -9,6 +9,7 @@ export const CHECK: Record<string, string> = {
   citation: '引用',
   refusal: '正确拒答',
   no_false_refusal: '不误拒',
+  faithful: '忠实度',
 }
 
 export const KIND_NAME: Record<string, string> = { prompt: '提示词', retrieval: '检索方式', chunking: '切分策略' }
@@ -103,6 +104,10 @@ export function CaseTable({ results }: { results: CaseResult[] }) {
                 <span key={k} className={`chip ${v >= 1 ? 'ok' : v > 0 ? 'mid' : 'bad'}`}>{CHECK[k] ?? k} {Math.round(v * 100)}</span>
               ))}
               {r.error && <div className="error small">{r.error}</div>}
+              {r.verdict?.reason && <div className="muted small">评审：{r.verdict.reason}</div>}
+              {r.verdict?.issues?.map((s) => <div key={s} className="error small">无依据：{s}</div>)}
+              {r.verdict?.error && <div className="muted small">评审失败：{r.verdict.error}</div>}
+              {r.unverified?.length ? <div className="muted small">资料里找不到的数字：{r.unverified.join('、')}</div> : null}
             </td>
             <td className="clip"><div>{plainText(r.answer)}</div></td>
           </tr>

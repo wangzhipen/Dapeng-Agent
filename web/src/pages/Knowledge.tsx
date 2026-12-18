@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react'
-import { accessLabel, api, atLeast, chunkLabel, fmtTime, type Doc, type DocChunk, type KBConfigView } from '../api'
+import { accessLabel, api, atLeast, chunkLabel, fmtTime, type Doc, type DocChunk, type KBConfigView, type Profile } from '../api'
+
+const splitTopics = (s: string) => [...new Set(s.split(/[\s,，、;；]+/).map((t) => t.trim().toLowerCase()).filter(Boolean))]
 import { useSession } from '../session'
 import AccessEditor from './knowledge/Access'
+import TopicsEditor from './knowledge/Topics'
 import ChunkPreviewPanel from './knowledge/ChunkPreview'
 import ConfigPanel from './knowledge/Config'
 import DebugPanel from './knowledge/Debug'
@@ -30,8 +33,11 @@ export default function KnowledgePage() {
   const [view, setView] = useState<{ doc: Doc; chunks: DocChunk[] } | null>(null)
   const [docQ, setDocQ] = useState('')
   const [editAccess, setEditAccess] = useState<Doc | null>(null)
+  const [editTopics, setEditTopics] = useState<Doc | null>(null)
   // 导入时就限制可见范围，敏感文档不会有「先对所有人可见」的空档
   const [newAccess, setNewAccess] = useState<'' | 'member' | 'admin'>('')
+  const [newTopics, setNewTopics] = useState('')
+  const [agentTopics, setAgentTopics] = useState<string[]>([])
   const shownDocs = docQ.trim() ? docs.filter((d) => `${d.title}\n${d.source}`.toLowerCase().includes(docQ.trim().toLowerCase())) : docs
 
   const load = () => api.get<{ documents: Doc[] }>('/api/kb/docs').then((r) => setDocs(r.documents ?? []))
@@ -39,6 +45,7 @@ export default function KnowledgePage() {
   useEffect(() => {
     load()
     loadCfg()
+    api.get<Profile[]>('/api/agents').then((a) => setAgentTopics([...new Set(a.flatMap((p) => p.knowledge ?? []))]), () => {})
   }, [])
 
   const addText = async () => {
@@ -49,6 +56,7 @@ export default function KnowledgePage() {
         source: title.endsWith('.md') ? title : `${title}.md`,
         text,
         ...(newAccess ? { access: { minRole: newAccess } } : {}),
+        topics: splitTopics(newTopics),
       })
       setTitle('')
       setText('')
@@ -70,6 +78,7 @@ export default function KnowledgePage() {
       const form = new FormData()
       form.append('file', f)
       if (newAccess) form.append('access', JSON.stringify({ minRole: newAccess }))
+      if (newTopics.trim()) form.append('topics', splitTopics(newTopics).join(','))
       try {
         const d = await api.upload<Doc>('/api/kb/upload', form)
         ok++
@@ -139,6 +148,11 @@ export default function KnowledgePage() {
                 <option value="admin">仅管理员</option>
               </select>
             </label>
+            <label className="field-inline" title="智能体配置了知识范围时，只检索分类在范围内的文档；不填则只有不限范围的智能体能检索到">
+              分类
+              <input value={newTopics} list="kb-topic-list" placeholder={agentTopics.length ? `例如 ${agentTopics.slice(0, 3).join('、')}` : '可不填'} onChange={(e) => setNewTopics(e.target.value)} />
+              <datalist id="kb-topic-list">{agentTopics.map((t) => <option key={t} value={t} />)}</datalist>
+            </label>
             <label className="file">
               上传文件（Word、PDF、Markdown、TXT、HTML，单个不超过 20 MB）
               <input type="file" multiple accept=".md,.markdown,.txt,.docx,.pdf,.html,.htm" onChange={(e) => upload(e.currentTarget)} />
@@ -179,7 +193,7 @@ export default function KnowledgePage() {
             {docQ.trim() && shownDocs.length === 0 && <p className="muted">没有标题或来源包含“{docQ.trim()}”的文档。</p>}
             <table>
               <thead>
-                <tr><th>标题</th><th>来源</th><th>块数</th><th className="nowrap">导入时间</th><th></th></tr>
+                <tr><th>标题</th><th>来源</th><th>分类</th><th>块数</th><th className="nowrap">导入时间</th><th></th></tr>
               </thead>
               <tbody>
                 {shownDocs.map((d) => (
@@ -193,9 +207,14 @@ export default function KnowledgePage() {
                       )}
                     </td>
                     <td><small>{d.source}</small></td>
+                    <td>
+                      {(d.topics ?? []).map((t) => <span key={t} className="chip topic-chip">{t}</span>)}
+                      {!d.topics?.length && <span className="muted small">-</span>}
+                    </td>
                     <td><button className="link" onClick={() => showChunks(d)}>{d.chunks}</button></td>
                     <td className="nowrap"><small>{fmtTime(d.createdAt)}</small></td>
                     <td className="nowrap">
+                      {isAdmin && <button className="link" onClick={() => setEditTopics(d)}>分类</button>}
                       {isAdmin && <button className="link" onClick={() => setEditAccess(d)}>可见范围</button>}
                       {canEdit && <button className="link danger" onClick={() => remove(d)}>删除</button>}
                     </td>
@@ -208,6 +227,7 @@ export default function KnowledgePage() {
       )}
 
       {editAccess && <AccessEditor doc={editAccess} onClose={() => setEditAccess(null)} onSaved={load} />}
+      {editTopics && <TopicsEditor doc={editTopics} onClose={() => setEditTopics(null)} onSaved={load} />}
 
       {view && (
         <div className="modal-mask" onClick={() => setView(null)}>

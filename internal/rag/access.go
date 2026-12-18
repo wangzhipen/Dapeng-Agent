@@ -212,6 +212,7 @@ func (kb *KB) VisibleDocuments(ctx context.Context) ([]Document, error) {
 		if a := kb.AccessOf(d.ID); a.Restricted() {
 			d.Access = &a
 		}
+		d.Topics, d.Extra = kb.TopicsOf(d), kb.ExtraTopics(d.ID)
 		out = append(out, d)
 	}
 	return out, nil
