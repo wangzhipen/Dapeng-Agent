@@ -84,7 +84,7 @@ export default function WorkflowsPage() {
           <span className="page-icon"><Icon name="flow" size={18} /></span>
           <div>
             <h2>工作流编排</h2>
-            <p className="muted">拖拽节点搭建业务流程：大模型、知识检索、工具、HTTP、代码、条件、循环和人工审批；可以试运行、单步调试，手动、定时或 Webhook 触发。</p>
+            <p className="muted">拖拽节点搭建业务流程：大模型、知识检索、工具、HTTP、代码、条件、循环、人工审批和消息通知；可以试运行、单步调试，手动、定时或 Webhook 触发，审批和结果可以推送到群里。</p>
           </div>
         </div>
         {canEdit && (
