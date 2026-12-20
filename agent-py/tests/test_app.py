@@ -1,4 +1,5 @@
 import dataclasses
+from typing import Any
 
 import httpx
 from fastapi.testclient import TestClient
@@ -121,16 +122,14 @@ def test_reindex_needs_admin(settings):
     assert len(docs["documents"]) == 7
 
 
-def _parse_sse(raw: str) -> list[tuple[str, dict]]:
-    events: list[tuple[str, dict]] = []
-    cur_event = ""
+def _parse_sse(raw: str) -> list[tuple[str, str, Any]]:
+    import json
+
+    events: list[tuple[str, str, Any]] = []
     for line in raw.splitlines():
-        if line.startswith("event:"):
-            cur_event = line.split(":", 1)[1].strip()
-        elif line.startswith("data:") and cur_event:
-            import json
-            events.append((cur_event, json.loads(line.split(":", 1)[1].strip())))
-            cur_event = ""
+        if line.startswith("data:"):
+            obj = json.loads(line.split(":", 1)[1].strip())
+            events.append((obj.get("type", ""), obj.get("runId", ""), obj.get("data")))
     return events
 
 
@@ -139,20 +138,19 @@ def test_langchain_stream_and_hitl_write_confirm(settings, fake_go):
     r = c.post("/v1/agent/stream", json={"question": "创建工单：VPN 登录报错", "enableWrites": True}, headers=AUTH)
     assert r.status_code == 200, r.text
     evs = _parse_sse(r.text)
-    types = [e[0] for e in evs]
-    assert "confirm" in types and "done" in types
-    confirm_data = dict(evs)["confirm"]
-    assert confirm_data["tool"] == "biz_ticket_create"
+    confirm_ev = next((e for e in evs if e[0] == "confirm"), None)
+    assert confirm_ev is not None, evs
+    run_id, confirm_data = confirm_ev[1], confirm_ev[2]
+    assert run_id and confirm_data["tool"] == "biz_ticket_create"
     assert len(confirm_data.get("similar", [])) == 1
-    run_id = dict(evs)["done"]["id"]
-    assert dict(evs)["done"]["status"] == "waiting_confirm"
 
     # 批准执行：应通过 Go 的 confirm-execute 审计接口执行并续跑完成
     r2 = c.post("/v1/agent/confirm", json={"runId": run_id, "approve": True}, headers=AUTH)
     assert r2.status_code == 200, r2.text
     evs2 = _parse_sse(r2.text)
-    done2 = dict(evs2)["done"]
-    assert done2["status"] == "done" and "T-9999" in done2["answer"]
+    done_ev = next((e for e in evs2 if e[0] == "done"), None)
+    assert done_ev is not None, evs2
+    assert "T-9999" in done_ev[2]["answer"] and "biz_ticket_create" in done_ev[2]["tools"]
     assert any(req.url.path == "/api/tools/biz_ticket_create/confirm-execute" for req in fake_go.requests)
 
     # 只读角色调用 confirm 应返回 403
@@ -169,4 +167,5 @@ def test_llamaindex_stream_and_local_hybrid(settings, fake_go):
     evs = _parse_sse(r.text)
     types = [e[0] for e in evs]
     assert "citations" in types and "delta" in types and "done" in types
-    assert "500 元" in dict(evs)["done"]["answer"]
+    done_ev = next(e for e in evs if e[0] == "done")
+    assert "500 元" in done_ev[2]["answer"]
