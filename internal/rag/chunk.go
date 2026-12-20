@@ -10,7 +10,7 @@ import (
 
 // 切分策略。
 const (
-	// StrategyHeading 按 Markdown 标题分节，节内按段落累积，块前带标题路径（默认）。
+	// StrategyHeading 按 Markdown 标题分节，节内按段落累积，块前带标题路径，保护代码块与 Markdown 表格表头（默认）。
 	StrategyHeading = "heading"
 	// StrategySentence 不看标题，把整篇按句子累积到上限。
 	StrategySentence = "sentence"
@@ -91,12 +91,18 @@ func splitFixed(text string, o ChunkOptions) []Piece {
 	return out
 }
 
-// stripHeadings 去掉 Markdown 标题的 # 标记，保留标题文字。
+// stripHeadings 去掉 Markdown 标题的 # 标记，保留标题文字（忽略代码块内的 # 注释）。
 func stripHeadings(text string) string {
 	var lines []string
+	inCode := false
 	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
 		trim := strings.TrimSpace(line)
-		if headingLevel(trim) > 0 {
+		if strings.HasPrefix(trim, "```") {
+			inCode = !inCode
+			lines = append(lines, trim)
+			continue
+		}
+		if !inCode && headingLevel(trim) > 0 {
 			trim = strings.TrimSpace(strings.TrimLeft(trim, "#"))
 		}
 		lines = append(lines, trim)
@@ -119,8 +125,8 @@ type Piece struct {
 	Text    string
 }
 
-// Split 按 Markdown 标题分节，节内按段落累积到 MaxRunes，超长段落再按句子切开。
-// 每块正文前带上标题路径，让检索和模型都知道这段话出自哪里。
+// Split 按 Markdown 标题分节，节内按段落累积到 MaxRunes，超长段落再按句子切开；
+// 识别围栏代码块（避免把代码注释误当成标题）与 Markdown 表格（超长表格按行切分并自动保留表头）。
 func Split(text string, opt ChunkOptions) []Piece {
 	if opt.MaxRunes <= 0 {
 		opt = DefaultChunkOptions
@@ -145,26 +151,35 @@ func Split(text string, opt ChunkOptions) []Piece {
 		if len(cur.paras) > 0 {
 			sections = append(sections, cur)
 		}
-		cur = section{heading: strings.Join(headings, " > ")}
+		cur = section{heading: joinNonEmpty(headings)}
 	}
+	inCode := false
 	for _, line := range strings.Split(text, "\n") {
 		trim := strings.TrimSpace(line)
-		if level := headingLevel(trim); level > 0 {
-			flushSection()
-			title := strings.TrimSpace(strings.TrimLeft(trim, "#"))
-			if level-1 < len(headings) {
-				headings = headings[:level-1]
-			}
-			for len(headings) < level-1 {
-				headings = append(headings, "")
-			}
-			headings = append(headings, title)
-			cur.heading = joinNonEmpty(headings)
+		if strings.HasPrefix(trim, "```") {
+			inCode = !inCode
+			para.WriteString(line)
+			para.WriteString("\n")
 			continue
 		}
-		if trim == "" {
-			flushPara()
-			continue
+		if !inCode {
+			if level := headingLevel(trim); level > 0 {
+				flushSection()
+				title := strings.TrimSpace(strings.TrimLeft(trim, "#"))
+				if level-1 < len(headings) {
+					headings = headings[:level-1]
+				}
+				for len(headings) < level-1 {
+					headings = append(headings, "")
+				}
+				headings = append(headings, title)
+				cur.heading = joinNonEmpty(headings)
+				continue
+			}
+			if trim == "" {
+				flushPara()
+				continue
+			}
 		}
 		para.WriteString(line)
 		para.WriteString("\n")
@@ -181,9 +196,10 @@ func Split(text string, opt ChunkOptions) []Piece {
 				return
 			}
 			emitted = true
-			out = append(out, Piece{Heading: sec.heading, Text: strings.Join(buf, "\n")})
+			joined := strings.Join(buf, "\n")
+			out = append(out, Piece{Heading: sec.heading, Text: joined})
 			// 保留尾部作为下一块的重叠部分
-			tail := tailRunes(strings.Join(buf, "\n"), opt.Overlap)
+			tail := tailRunes(joined, opt.Overlap)
 			buf, size = nil, 0
 			if tail != "" {
 				buf = append(buf, tail)
@@ -191,13 +207,35 @@ func Split(text string, opt ChunkOptions) []Piece {
 			}
 		}
 		for _, p := range sec.paras {
+			if tableChunks := splitMarkdownTable(p, opt.MaxRunes); len(tableChunks) > 0 {
+				// 表格独立切分，保证每块自带完整表头且不掺杂非表格的截断重叠
+				if len(buf) > 0 && (!emitted || size > opt.Overlap) {
+					out = append(out, Piece{Heading: sec.heading, Text: strings.Join(buf, "\n")})
+					buf, size, emitted = nil, 0, true
+				} else {
+					buf, size = nil, 0
+				}
+				for _, tc := range tableChunks {
+					out = append(out, Piece{Heading: sec.heading, Text: tc})
+				}
+				emitted = true
+				continue
+			}
 			for _, piece := range splitLong(p, opt.MaxRunes) {
 				n := textutil.RuneLen(piece)
-				if size+n > opt.MaxRunes && size > opt.Overlap {
+				sep := 0
+				if len(buf) > 0 {
+					sep = 1
+				}
+				if size+sep+n > opt.MaxRunes && size > opt.Overlap {
 					emit()
+					sep = 0
+					if len(buf) > 0 {
+						sep = 1
+					}
 				}
 				buf = append(buf, piece)
-				size += n
+				size += sep + n
 			}
 		}
 		// 收尾：只剩重叠部分时不再单独成块
@@ -206,6 +244,69 @@ func Split(text string, opt ChunkOptions) []Piece {
 		}
 	}
 	return out
+}
+
+// splitMarkdownTable 识别超长 Markdown 表格，按行切分并在每个续块顶部重复表头与分隔线。
+// 非表格或未超限时返回 nil，交由常规段落逻辑累积。
+func splitMarkdownTable(p string, maxRunes int) []string {
+	lines := strings.Split(strings.TrimSpace(p), "\n")
+	if len(lines) < 3 || textutil.RuneLen(p) <= maxRunes {
+		return nil
+	}
+	if !isTableLine(lines[0]) || !isTableSep(lines[1]) {
+		return nil
+	}
+	for _, l := range lines[2:] {
+		if !isTableLine(l) {
+			return nil
+		}
+	}
+	header := lines[0] + "\n" + lines[1]
+	headerLen := textutil.RuneLen(header)
+	if headerLen >= maxRunes {
+		return nil
+	}
+	var out []string
+	cur := []string{lines[0], lines[1]}
+	curLen := headerLen
+	for _, row := range lines[2:] {
+		rl := textutil.RuneLen(row) + 1
+		if len(cur) > 2 && curLen+rl > maxRunes {
+			out = append(out, strings.Join(cur, "\n"))
+			cur = []string{lines[0], lines[1], row}
+			curLen = headerLen + rl
+			continue
+		}
+		cur = append(cur, row)
+		curLen += rl
+	}
+	if len(cur) > 2 {
+		out = append(out, strings.Join(cur, "\n"))
+	}
+	return out
+}
+
+func isTableLine(line string) bool {
+	t := strings.TrimSpace(line)
+	return strings.HasPrefix(t, "|") && strings.HasSuffix(t, "|") && strings.Count(t, "|") >= 2
+}
+
+func isTableSep(line string) bool {
+	if !isTableLine(line) {
+		return false
+	}
+	hasDash := false
+	for _, r := range strings.TrimSpace(line) {
+		switch r {
+		case '|', '-', ':', ' ', '\t':
+			if r == '-' {
+				hasDash = true
+			}
+		default:
+			return false
+		}
+	}
+	return hasDash
 }
 
 func joinNonEmpty(parts []string) string {
@@ -239,7 +340,7 @@ func splitLong(p string, max int) []string {
 	for _, r := range p {
 		cur.WriteRune(r)
 		n++
-		end := r == '。' || r == '！' || r == '？' || r == '；' || r == '.' || r == '\n'
+		end := r == '。' || r == '！' || r == '？' || r == '；' || r == '.' || r == '!' || r == '?' || r == ';' || r == '\n'
 		if (end && n >= max/2) || n >= max {
 			out = append(out, strings.TrimSpace(cur.String()))
 			cur.Reset()

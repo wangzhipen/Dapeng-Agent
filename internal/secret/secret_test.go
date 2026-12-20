@@ -3,6 +3,7 @@ package secret
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -61,7 +62,7 @@ func TestOpenGeneratesAndReuses(t *testing.T) {
 		t.Fatalf("generate: %v %v", b1, err)
 	}
 	st, _ := os.Stat(f)
-	if st.Mode().Perm() != 0o600 {
+	if runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
 		t.Fatalf("权限应为 0600，实际 %v", st.Mode().Perm())
 	}
 	ct, _ := b1.Seal("l", "v")

@@ -1,26 +1,27 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   api,
   atLeast,
+  stream,
+  type AgentEvent,
   type FrameworksStatus,
-  type FwAgentRun,
   type FwCitation,
   type FwDocuments,
   type FwEvalReport,
   type FwIndexMeta,
-  type FwQuery,
   type FwRetriever,
   type Profile,
   type RetrievalResult,
 } from '../api'
 import { useSession } from '../session'
 import Markdown, { plainText } from '../Markdown'
-import { MODE_NAME, RERANK_NAME, errText } from './knowledge/shared'
+import { MODE_NAME, RERANK_NAME, REWRITE_NAME, WINDOW_NAME, errText } from './knowledge/shared'
 import { MissTable, RetrievalTable } from './eval/results'
 import { Icon } from '../ui'
 
 // LangChain / LlamaIndex 页面：调用独立的 Python 服务（agent-py），由 Go 后端转发并做鉴权。
-// Python 服务只能调用只读工具，写操作仍然只在「智能体对话」里经人工确认后执行。
+// 支持 LangGraph 流式多轮对话与写操作 Human-in-the-Loop 人工确认（只读成员不可确认写操作），
+// 以及 LlamaIndex 同步/流式问答（支持 Go 后端混合检索与本地向量/混合索引）。
 
 const TABS = [
   ['agent', 'LangChain 智能体'],
@@ -31,6 +32,7 @@ const TABS = [
 type Tab = (typeof TABS)[number][0]
 
 const SPLITTER_NAME: Record<string, string> = { sentence: '按句切分（SentenceSplitter）', markdown: '按标题切分（MarkdownNodeParser）' }
+const RISK_LABEL: Record<string, string> = { read: '只读', write: '写操作', danger: '高危' }
 
 export default function FrameworksPage() {
   const role = useSession().role
@@ -52,8 +54,7 @@ export default function FrameworksPage() {
           <div>
             <h2>LangChain · LlamaIndex</h2>
             <p className="muted">
-              同一套知识库、提示词和只读工具，分别用 LangChain 智能体和 LlamaIndex 检索问答跑一遍，并和内置的 Go 检索做对比。
-              会修改数据的工具不会交给框架服务，仍然只在「智能体对话」里经人工确认后执行。
+              同一套知识库、提示词与权限体系：支持 LangGraph 多轮流式智能体（含写操作人工确认与查重）和 LlamaIndex 流式问答（Go 混合检索 / 本地混合索引），并可量化对比。
             </p>
           </div>
         </div>
@@ -68,7 +69,7 @@ export default function FrameworksPage() {
               <button key={k} className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{name}</button>
             ))}
           </div>
-          {tab === 'agent' && <AgentTab />}
+          {tab === 'agent' && <AgentTab canConfirm={atLeast(role, 'member')} />}
           {tab === 'query' && <QueryTab />}
           {tab === 'eval' && <EvalTab canRun={atLeast(role, 'member')} />}
           {tab === 'index' && <IndexTab canReindex={atLeast(role, 'admin')} />}
@@ -157,13 +158,57 @@ function Citations({ items }: { items: FwCitation[] }) {
   )
 }
 
-function AgentTab() {
+interface LcStep {
+  id: string
+  tool: string
+  args?: Record<string, unknown>
+  risk?: string
+  result?: unknown
+  error?: string
+  rejected?: boolean
+}
+interface LcPending {
+  tool: string
+  risk: string
+  args: Record<string, unknown>
+  summary: string
+  similar?: { id: string; title: string; score: number; fields?: Record<string, unknown> }[]
+}
+interface LcTurn {
+  question: string
+  runId: string
+  answer: string
+  reasoning: string
+  prompt: string
+  promptVersion: string
+  steps: LcStep[]
+  citations: FwCitation[]
+  skippedTools: string[]
+  pending: LcPending | null
+  unverified?: string[]
+  tokens?: number
+  durationMs?: number
+  error?: string
+  stopped?: boolean
+}
+
+function buildToolData(t: LcTurn): string | undefined {
+  const parts = t.steps
+    .filter((s) => s.result !== undefined && !s.error && !s.rejected)
+    .map((s) => `${s.tool}(${JSON.stringify(s.args ?? {})}) → ${JSON.stringify(s.result)}`.slice(0, 1200))
+  const text = parts.join('\n').slice(0, 2000)
+  return text || undefined
+}
+
+function AgentTab({ canConfirm }: { canConfirm: boolean }) {
   const [agents, setAgents] = useState<Profile[]>([])
   const [agent, setAgent] = useState('')
+  const [enableWrites, setEnableWrites] = useState(canConfirm)
   const [question, setQuestion] = useState('')
-  const [run, setRun] = useState<FwAgentRun | null>(null)
+  const [turns, setTurns] = useState<LcTurn[]>([])
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
+  const abortRef = useRef<AbortController | null>(null)
 
   useEffect(() => {
     api.get<Profile[]>('/api/agents').then((a) => {
@@ -173,35 +218,155 @@ function AgentTab() {
   }, [])
   const profile = agents.find((a) => a.id === agent)
 
-  const ask = async () => {
+  const applyEvent = (e: AgentEvent) => {
+    setTurns((prev) => {
+      if (prev.length === 0) return prev
+      const list = [...prev]
+      const cur = { ...list[list.length - 1] }
+      if (e.runId) cur.runId = e.runId
+      switch (e.type) {
+        case 'start':
+          cur.prompt = e.data?.prompt ?? cur.prompt
+          cur.promptVersion = e.data?.promptVersion ?? cur.promptVersion
+          cur.skippedTools = e.data?.skippedTools ?? cur.skippedTools
+          break
+        case 'thinking':
+          cur.reasoning += String(e.data ?? '')
+          break
+        case 'delta':
+          cur.answer += String(e.data ?? '')
+          break
+        case 'tool_call':
+          cur.steps = [...cur.steps, { id: e.data.id, tool: e.data.tool, args: e.data.args, risk: e.data.risk }]
+          break
+        case 'tool_result':
+          cur.steps = cur.steps.map((s) =>
+            s.id === e.data.id ? { ...s, result: e.data.result, error: e.data.error, rejected: e.data.rejected } : s,
+          )
+          if (!cur.steps.some((s) => s.id === e.data.id)) {
+            cur.steps = [...cur.steps, { id: e.data.id, tool: e.data.tool, result: e.data.result, error: e.data.error, rejected: e.data.rejected }]
+          }
+          break
+        case 'citations':
+          cur.citations = (e.data as FwCitation[]) ?? cur.citations
+          break
+        case 'confirm':
+          cur.pending = e.data as LcPending
+          break
+        case 'done':
+          cur.answer = e.data?.answer ?? cur.answer
+          cur.reasoning = e.data?.reasoning ?? cur.reasoning
+          cur.citations = e.data?.citations ?? cur.citations
+          cur.skippedTools = e.data?.skippedTools ?? cur.skippedTools
+          cur.unverified = e.data?.unverified ?? undefined
+          cur.tokens = e.data?.tokens
+          cur.durationMs = e.data?.durationMs
+          cur.pending = null
+          break
+        case 'error':
+          cur.error = String(e.data ?? '执行失败')
+          cur.pending = null
+          break
+      }
+      list[list.length - 1] = cur
+      return list
+    })
+  }
+
+  const runStream = async (fn: (signal: AbortSignal) => Promise<void>) => {
+    const ctl = new AbortController()
+    abortRef.current = ctl
     setBusy(true)
     setErr('')
     try {
-      setRun(await api.post<FwAgentRun>('/api/frameworks/agent', { question, agent }))
+      await fn(ctl.signal)
     } catch (e) {
-      setErr(errText(e))
+      if (ctl.signal.aborted) {
+        setTurns((prev) => {
+          if (!prev.length) return prev
+          const list = [...prev]
+          list[list.length - 1] = { ...list[list.length - 1], stopped: true, pending: null }
+          return list
+        })
+      } else {
+        setErr(errText(e))
+      }
     } finally {
+      abortRef.current = null
       setBusy(false)
     }
   }
 
+  const ask = async () => {
+    const q = question.trim()
+    if (!q || busy) return
+    const history: { role: string; content: string; toolData?: string }[] = []
+    for (const t of turns) {
+      if (t.question) history.push({ role: 'user', content: t.question })
+      if (t.answer && !t.pending) history.push({ role: 'assistant', content: t.answer, toolData: buildToolData(t) })
+    }
+    const blank: LcTurn = {
+      question: q, runId: '', answer: '', reasoning: '', prompt: '', promptVersion: '',
+      steps: [], citations: [], skippedTools: [], pending: null,
+    }
+    setTurns((prev) => [...prev, blank])
+    setQuestion('')
+    await runStream((signal) =>
+      stream('/api/frameworks/agent_stream', { question: q, agent, history, enableWrites: canConfirm && enableWrites }, applyEvent, signal),
+    )
+  }
+
+  const confirmWrite = async (t: LcTurn, approve: boolean) => {
+    if (!t.runId || busy) return
+    setTurns((prev) => prev.map((x) => (x === t ? { ...x, pending: null } : x)))
+    await runStream((signal) =>
+      stream('/api/frameworks/agent_confirm', { runId: t.runId, approve }, applyEvent, signal),
+    )
+  }
+
+  const latest = turns[turns.length - 1] ?? null
+
   return (
     <>
       <section className="card">
-        <h3>LangChain 智能体</h3>
-        <p className="muted small">用 LangChain 的 create_agent（LangGraph）驱动：读取当前生效的提示词版本，把知识库检索和只读业务工具包装成 LangChain 工具，模型自己决定调用哪个。</p>
+        <div className="row between">
+          <h3 style={{ margin: 0 }}>LangChain / LangGraph 智能体</h3>
+          {turns.length > 0 && (
+            <button onClick={() => !busy && setTurns([])} disabled={busy}>清空多轮记录（{turns.length}）</button>
+          )}
+        </div>
+        <p className="muted small">
+          基于 LangGraph StateGraph 显式状态机驱动：复用平台提示词与知识范围，支持多轮流式对话、思考过程展示、数字核对以及写操作 Human-in-the-Loop 人工确认。
+        </p>
         <div className="inline-form">
           <label className="field">
             智能体
-            <select value={agent} onChange={(e) => setAgent(e.target.value)}>
+            <select value={agent} disabled={busy} onChange={(e) => { setAgent(e.target.value); setTurns([]) }}>
               {agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
             </select>
           </label>
           <label className="field grow">
             问题
-            <input value={question} maxLength={4000} placeholder="例如：出差住宿标准是多少？" onChange={(e) => setQuestion(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && question.trim() && !busy && ask()} />
+            <input
+              value={question}
+              maxLength={4000}
+              placeholder="例如：出差住宿标准是多少？或：帮我创建工单：打印机卡纸"
+              onChange={(e) => setQuestion(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && question.trim() && !busy && ask()}
+            />
           </label>
-          <button className="primary" onClick={ask} disabled={busy || !question.trim()}>{busy ? '思考中…' : '提问'}</button>
+          {busy ? (
+            <button className="stop" onClick={() => abortRef.current?.abort()}>停止</button>
+          ) : (
+            <button className="primary" onClick={ask} disabled={!question.trim()}>提问</button>
+          )}
+        </div>
+        <div className="row small" style={{ marginTop: 6 }}>
+          <label className="check">
+            <input type="checkbox" checked={canConfirm && enableWrites} disabled={!canConfirm || busy} onChange={(e) => setEnableWrites(e.target.checked)} />
+            允许写操作（执行前暂停并弹出人工确认卡片）
+          </label>
+          {!canConfirm && <span className="muted">只读成员仅可使用查询类工具</span>}
         </div>
         {profile && profile.examples.length > 0 && (
           <div className="row small" style={{ marginTop: 6 }}>
@@ -211,43 +376,105 @@ function AgentTab() {
         )}
         {err && <p className="error">{err}</p>}
       </section>
-      {run && (
+
+      {turns.length > 1 && (
+        <section className="card">
+          <h4>历史轮次（前 {turns.length - 1} 轮）</h4>
+          {turns.slice(0, -1).map((t, i) => (
+            <details key={i} className="step">
+              <summary>第 {i + 1} 轮：{t.question}</summary>
+              <Markdown className="spaced" text={t.answer || '（无回答）'} />
+            </details>
+          ))}
+        </section>
+      )}
+
+      {latest && (
         <section className="card">
           <div className="row between">
             <h3 style={{ margin: 0 }}>回答</h3>
             <span className="muted small">
-              提示词 {run.prompt} {run.promptVersion} · {run.durationMs} ms
-              {run.usage.inputTokens + run.usage.outputTokens > 0 && ` · ${run.usage.inputTokens + run.usage.outputTokens} tokens`}
+              {latest.promptVersion && <>提示词 {latest.prompt} {latest.promptVersion}</>}
+              {latest.durationMs !== undefined && <> · {latest.durationMs} ms</>}
+              {latest.tokens ? <> · {latest.tokens} tokens</> : null}
             </span>
           </div>
-          <Markdown className="bubble spaced" text={run.answer} />
-          {run.skippedTools.length > 0 && (
-            <p className="muted small">这些工具会修改数据，没有交给 LangChain：{run.skippedTools.join('、')}。需要时请到「智能体对话」里操作。</p>
+          {latest.question && <p className="muted small" style={{ marginTop: 6 }}>问题：{latest.question}</p>}
+          {latest.reasoning && (
+            <details className="step" open={busy && !latest.answer}>
+              <summary><span className="risk read">推理</span> 思考过程（{latest.reasoning.length} 字）</summary>
+              <pre style={{ whiteSpace: 'pre-wrap' }}>{latest.reasoning}</pre>
+            </details>
           )}
-          <h4>工具调用（{run.steps.length}）</h4>
-          {run.steps.length === 0 ? (
+          {latest.answer ? (
+            <Markdown className="bubble spaced" text={latest.answer} />
+          ) : busy && !latest.pending ? (
+            <div className="bubble spaced muted">思考中…</div>
+          ) : null}
+          {latest.pending && (
+            <div className="confirm-card" style={{ marginTop: 10 }}>
+              <div className="confirm-title">
+                <span className={`risk ${latest.pending.risk}`}>{RISK_LABEL[latest.pending.risk] ?? latest.pending.risk}</span>
+                LangGraph 等待你确认：{latest.pending.summary}
+              </div>
+              <table className="confirm-args">
+                <tbody>
+                  {Object.entries(latest.pending.args ?? {}).map(([k, v]) => (
+                    <tr key={k}><th>{k}</th><td>{typeof v === 'string' ? v : JSON.stringify(v)}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+              {(latest.pending.similar?.length ?? 0) > 0 && (
+                <div className="confirm-similar" role="alert">
+                  <b>可能重复：已有 {latest.pending.similar!.length} 条相似的未关闭记录</b>
+                  <ul>
+                    {latest.pending.similar!.map((x) => (
+                      <li key={x.id}>
+                        <code>{x.id}</code> {x.title} <small className="muted">· 相似度 {Math.round(x.score * 100)}%</small>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              <div className="row end">
+                <button onClick={() => confirmWrite(latest, false)} disabled={busy || !canConfirm}>拒绝</button>
+                <button className="primary" onClick={() => confirmWrite(latest, true)} disabled={busy || !canConfirm}>确认执行</button>
+              </div>
+            </div>
+          )}
+          {latest.unverified && latest.unverified.length > 0 && (
+            <div className="notice warn small">请核对：回答中的 {latest.unverified.join('、')} 在引用资料和查询结果里没有找到原文</div>
+          )}
+          {latest.error && <p className="error">出错了：{latest.error}</p>}
+          {latest.stopped && <p className="muted small">已停止生成</p>}
+          {latest.skippedTools.length > 0 && (
+            <p className="muted small">这些写工具未启用：{latest.skippedTools.join('、')}。勾选上方“允许写操作”即可在确认后执行。</p>
+          )}
+          <h4>工具调用（{latest.steps.length}）</h4>
+          {latest.steps.length === 0 ? (
             <p className="muted small">这次没有调用工具。</p>
           ) : (
-            run.steps.map((s, i) => (
-              <details key={i} className="step">
+            latest.steps.map((s, i) => (
+              <details key={s.id || i} className="step">
                 <summary>
-                  {i + 1}. {s.tool} {s.error ? <span className="chip bad">出错</span> : <span className="chip ok">完成</span>}
-                  <span className="muted small"> {JSON.stringify(s.args)}</span>
+                  {i + 1}. {s.tool}{' '}
+                  {s.rejected ? <span className="chip">已拒绝</span> : s.error ? <span className="chip bad">出错</span> : s.result !== undefined ? <span className="chip ok">完成</span> : <span className="chip">执行中…</span>}
+                  <span className="muted small"> {JSON.stringify(s.args ?? {})}</span>
                 </summary>
                 {s.error && <p className="error small">{s.error}</p>}
-                {s.result && <pre>{s.result}</pre>}
+                {s.result !== undefined && <pre>{typeof s.result === 'string' ? s.result : JSON.stringify(s.result, null, 2)}</pre>}
               </details>
             ))
           )}
           <h4>引用</h4>
-          <Citations items={run.citations} />
+          <Citations items={latest.citations} />
         </section>
       )}
     </>
   )
 }
 
-function RetrieverFields({ value, onChange }: { value: FwRetriever; onChange: (r: FwRetriever) => void }) {
+function RetrieverFields({ value, onChange, advanced }: { value: FwRetriever; onChange: (r: FwRetriever) => void; advanced?: boolean }) {
   const set = (p: Partial<FwRetriever>) => onChange({ ...value, ...p })
   return (
     <>
@@ -255,7 +482,7 @@ function RetrieverFields({ value, onChange }: { value: FwRetriever; onChange: (r
         检索器
         <select value={value.engine} onChange={(e) => set({ engine: e.target.value as FwRetriever['engine'] })}>
           <option value="backend">Go 后端检索（知识库）</option>
-          <option value="local">LlamaIndex 本地向量索引</option>
+          <option value="local">LlamaIndex 本地索引</option>
         </select>
       </label>
       {value.engine === 'backend' ? (
@@ -272,9 +499,36 @@ function RetrieverFields({ value, onChange }: { value: FwRetriever; onChange: (r
               {Object.entries(RERANK_NAME).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
           </label>
+          {advanced && (
+            <>
+              <label className="field">
+                查询改写
+                <select value={value.rewrite ?? ''} onChange={(e) => set({ rewrite: e.target.value })}>
+                  <option value="">沿用知识库默认</option>
+                  {Object.entries(REWRITE_NAME).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </select>
+              </label>
+              <label className="field">
+                上下文扩展
+                <select value={value.contextWindow ?? 0} onChange={(e) => set({ contextWindow: Number(e.target.value) })}>
+                  {[0, 1, 2].map((w) => <option key={w} value={w}>{WINDOW_NAME[w]}</option>)}
+                </select>
+              </label>
+            </>
+          )}
         </>
       ) : (
-        <LocalFields value={value} onChange={onChange} />
+        <>
+          <LocalFields value={value} onChange={onChange} />
+          {advanced && (
+            <label className="field">
+              本地检索模式
+              <select value={value.mode ?? 'hybrid'} onChange={(e) => set({ mode: e.target.value })}>
+                {Object.entries(MODE_NAME).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+            </label>
+          )}
+        </>
       )}
     </>
   )
@@ -303,20 +557,47 @@ function LocalFields({ value, onChange }: { value: FwRetriever; onChange: (r: Fw
 }
 
 function QueryTab() {
-  const [cfg, setCfg] = useState<FwRetriever>({ engine: 'backend', mode: 'hybrid', rerank: 'none' })
+  const [cfg, setCfg] = useState<FwRetriever>({ engine: 'backend', mode: 'hybrid', rerank: 'none', rewrite: '', contextWindow: 0 })
   const [question, setQuestion] = useState('')
-  const [res, setRes] = useState<FwQuery | null>(null)
+  const [res, setRes] = useState<{ answer: string; citations: FwCitation[]; retriever: string; durationMs?: number } | null>(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
+  const abortRef = useRef<AbortController | null>(null)
 
   const ask = async () => {
+    if (!question.trim() || busy) return
+    const ctl = new AbortController()
+    abortRef.current = ctl
     setBusy(true)
     setErr('')
+    setRes({ answer: '', citations: [], retriever: '' })
     try {
-      setRes(await api.post<FwQuery>('/api/frameworks/query', { question, topK: 4, ...cfg }))
+      await stream(
+        '/api/frameworks/query_stream',
+        { question, topK: 4, ...cfg },
+        (e) => {
+          setRes((prev) => {
+            const cur = prev ?? { answer: '', citations: [], retriever: '' }
+            if (e.type === 'start') return { ...cur, retriever: e.data?.retriever ?? cur.retriever }
+            if (e.type === 'citations') return { ...cur, citations: (e.data as FwCitation[]) ?? cur.citations }
+            if (e.type === 'delta') return { ...cur, answer: cur.answer + String(e.data ?? '') }
+            if (e.type === 'done')
+              return {
+                answer: e.data?.answer ?? cur.answer,
+                citations: e.data?.citations ?? cur.citations,
+                retriever: e.data?.retriever ?? cur.retriever,
+                durationMs: e.data?.durationMs,
+              }
+            if (e.type === 'error') setErr(String(e.data ?? '检索失败'))
+            return cur
+          })
+        },
+        ctl.signal,
+      )
     } catch (e) {
-      setErr(errText(e))
+      if (!ctl.signal.aborted) setErr(errText(e))
     } finally {
+      abortRef.current = null
       setBusy(false)
     }
   }
@@ -326,17 +607,21 @@ function QueryTab() {
       <section className="card">
         <h3>LlamaIndex 检索问答</h3>
         <p className="muted small">
-          用 LlamaIndex 的 RetrieverQueryEngine 回答：检索器可以换成 Go 后端的混合检索，也可以换成 LlamaIndex 自己切分、向量化并持久化的本地索引，方便对比两种做法。第一次用某个本地切分配置时会先建索引，可能要等一会儿。
+          用 LlamaIndex 的流式 RetrieverQueryEngine 回答：支持接 Go 后端混合检索（含查询改写与上下文扩展），也可切换为 LlamaIndex 本地混合/向量索引对比。
         </p>
         <div className="inline-form">
-          <RetrieverFields value={cfg} onChange={setCfg} />
+          <RetrieverFields value={cfg} onChange={setCfg} advanced />
         </div>
         <div className="inline-form">
           <label className="field grow">
             问题
             <input value={question} maxLength={4000} placeholder="例如：VPN 连不上怎么办？" onChange={(e) => setQuestion(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && question.trim() && !busy && ask()} />
           </label>
-          <button className="primary" onClick={ask} disabled={busy || !question.trim()}>{busy ? '检索中…' : '提问'}</button>
+          {busy ? (
+            <button className="stop" onClick={() => abortRef.current?.abort()}>停止</button>
+          ) : (
+            <button className="primary" onClick={ask} disabled={!question.trim()}>提问</button>
+          )}
         </div>
         {err && <p className="error">{err}</p>}
       </section>
@@ -344,9 +629,12 @@ function QueryTab() {
         <section className="card">
           <div className="row between">
             <h3 style={{ margin: 0 }}>回答</h3>
-            <span className="muted small">{res.retriever} · {res.durationMs} ms</span>
+            <span className="muted small">
+              {res.retriever}
+              {res.durationMs !== undefined && <> · {res.durationMs} ms</>}
+            </span>
           </div>
-          <Markdown className="bubble spaced" text={res.answer} />
+          {res.answer ? <Markdown className="bubble spaced" text={res.answer} /> : busy ? <div className="bubble spaced muted">检索与生成中…</div> : null}
           <h4>检索到的资料</h4>
           <Citations items={res.citations} />
         </section>
@@ -464,7 +752,7 @@ function IndexTab({ canReindex }: { canReindex: boolean }) {
       <section className="card">
         <h3>LlamaIndex 本地索引</h3>
         <p className="muted small">
-          本地索引直接读取服务器上的知识库目录，用 LlamaIndex 切分并向量化后存到磁盘。每种切分配置单独一份；文档有变化时会自动重建，也可以由空间管理员手动重建。
+          本地索引直接读取服务器上的知识库目录，用 LlamaIndex 切分并向量化后存到磁盘，并自动建立内存 BM25 索引以支持本地混合检索。
         </p>
         <div className="inline-form">
           <LocalFields value={cfg} onChange={setCfg} />

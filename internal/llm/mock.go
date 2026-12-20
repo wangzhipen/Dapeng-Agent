@@ -276,7 +276,7 @@ func (m *Mock) answerFromTools(q string, msgs []Message, system string) string {
 		var hits struct {
 			Hits []mockHit `json:"hits"`
 		}
-		if json.Unmarshal([]byte(msg.Content), &hits) == nil && hits.Hits != nil {
+		if json.Unmarshal([]byte(msg.Content), &hits) == nil && (hits.Hits != nil || msg.Name == "knowledge_search") {
 			parts = append(parts, answerFromHits(q, hits.Hits, wantCite, wantRefuse))
 			continue
 		}

@@ -92,10 +92,13 @@ type History struct {
 
 // Save 保存一条实验记录。
 func (h History) Save(ctx context.Context, e Experiment) error {
+	if h.Col == nil {
+		return nil
+	}
 	if err := h.Col.Put(ctx, e.ID, e); err != nil {
 		return err
 	}
-	if h.Col == nil || h.Keep <= 0 {
+	if h.Keep <= 0 {
 		return nil
 	}
 	if t, ok := h.Col.S.(interface {

@@ -37,8 +37,9 @@ func (a *Agent) savePending(run *Run) {
 	if a.Pending == nil {
 		return
 	}
+	now := a.Now().UTC()
 	s := savedRun{ID: run.ID, Agent: run.Agent, PromptVersion: run.PromptVersion, Citations: run.Citations, Pending: run.Pending, ToolsUsed: run.ToolsUsed,
-		Messages: run.Messages, Trace: run.Trace, Step: run.step, Started: run.started, SavedAt: time.Now().UTC()}
+		Messages: run.Messages, Trace: run.Trace, Step: run.step, Started: run.started, SavedAt: now}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := a.Pending.Put(ctx, run.ID, s); err != nil {
@@ -47,7 +48,7 @@ func (a *Agent) savePending(run *Run) {
 	// 顺手清掉过期没人处理的（用户提问后一直没点确认或拒绝）
 	if old, err := store.Load[savedRun](ctx, a.Pending, 0); err == nil {
 		for _, o := range old {
-			if o.ID != run.ID && time.Since(o.SavedAt) > PendingTTL {
+			if o.ID != run.ID && now.Sub(o.SavedAt) > PendingTTL {
 				_ = a.Pending.Delete(ctx, o.ID)
 			}
 		}
@@ -73,7 +74,7 @@ func (a *Agent) loadPending(ctx context.Context, id string) (*Run, bool) {
 		return nil, false
 	}
 	p, ok := a.Profiles[s.Agent]
-	if !ok || time.Since(s.SavedAt) > PendingTTL {
+	if !ok || a.Now().UTC().Sub(s.SavedAt) > PendingTTL {
 		a.dropPending(id)
 		return nil, false
 	}

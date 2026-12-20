@@ -1,7 +1,7 @@
 """演示模式：不连模型服务也能把 LangChain / LlamaIndex 的完整流程跑通（CI 和离线演示用）。
 
-- RuleChatModel：LangChain 的聊天模型，按规则决定调用哪个工具，拿到工具结果后按资料组织回答；
-- RuleLLM：LlamaIndex 的 LLM，从提示词里的资料中挑出和问题最相关的句子作答；
+- RuleChatModel：LangChain 的聊天模型，支持流式输出、只读/写工具调用与拒绝处理，供 LangGraph 在演示模式下使用；
+- RuleLLM：LlamaIndex 的 LLM，支持流式与非流式输出，从提示词里的资料中挑出和问题最相关的句子作答；
 - HashEmbedding：LlamaIndex 的向量模型，和 Go 后端的 local-hash 一样用特征哈希，
   只能做“字面相近”的召回，生产环境请换成真正的向量模型。
 
@@ -19,13 +19,13 @@ from typing import Any, Iterator, Sequence
 
 from langchain_core.callbacks import CallbackManagerForLLMRun
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
-from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage, ToolMessage
+from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from llama_index.core.base.embeddings.base import BaseEmbedding
 from llama_index.core.base.llms.types import (CompletionResponse, CompletionResponseGen,
                                               LLMMetadata)
-from llama_index.core.llms.custom import CustomLLM
 from llama_index.core.llms.callbacks import llm_completion_callback
+from llama_index.core.llms.custom import CustomLLM
 from pydantic import PrivateAttr
 
 STOPWORDS = set("的 了 是 在 和 与 或 吗 呢 啊 我 你 他 她 它 们 这 那 有 也 就 都 要 把 被 请 一 个 怎 么".split()) | {
@@ -94,7 +94,7 @@ _ASKS_NUMBER = ("多少", "几", "多久", "多长", "多大", "上限", "标准
 
 
 def keep_close(scored: list[tuple[float, int, str]], n: int = 2) -> list[str]:
-    """scored 按检索排名排列（排名, 编号, 句子 的分数）。检索排名比词重合更可靠：
+    """scored 按检索排名排列（分数, 编号, 句子）。检索排名比词重合更可靠：
     先取排名最靠前、有相关句子的那段资料里最好的一句；后面的句子要和它差不多相关才加上，避免凑数。"""
     if not scored:
         return []
@@ -137,8 +137,17 @@ def best_sentences(question: str, text: str, n: int = 2, min_score: float = 0.15
 _ARITH = re.compile(r"^[\d\s+\-*/().×÷]+$")
 
 
+def _msg_text(m: BaseMessage) -> str:
+    txt = getattr(m, "text", None)
+    if isinstance(txt, str):
+        return txt
+    if isinstance(m.content, str):
+        return m.content
+    return ""
+
+
 class RuleChatModel(BaseChatModel):
-    """规则版聊天模型，支持工具调用，供 create_agent 在演示模式下使用。"""
+    """规则版聊天模型，支持工具调用与流式输出，供 LangGraph 在演示模式下使用。"""
 
     tool_names: list[str] = []
 
@@ -159,8 +168,25 @@ class RuleChatModel(BaseChatModel):
         msg = self._decide(messages)
         return ChatResult(generations=[ChatGeneration(message=msg)])
 
+    def _stream(self, messages: list[BaseMessage], stop: list[str] | None = None,
+                run_manager: CallbackManagerForLLMRun | None = None, **kwargs: Any) -> Iterator[ChatGenerationChunk]:
+        msg = self._decide(messages)
+        if msg.tool_calls:
+            chunk = AIMessageChunk(content="", tool_calls=msg.tool_calls)
+            yield ChatGenerationChunk(message=chunk)
+            return
+        text = _msg_text(msg)
+        step = 12
+        for i in range(0, len(text), step):
+            part = text[i:i + step]
+            if run_manager:
+                run_manager.on_llm_new_token(part)
+            yield ChatGenerationChunk(message=AIMessageChunk(content=part))
+        if not text:
+            yield ChatGenerationChunk(message=AIMessageChunk(content=""))
+
     def _decide(self, messages: list[BaseMessage]) -> AIMessage:
-        question = next((m.text for m in reversed(messages) if isinstance(m, HumanMessage)), "")
+        question = next((_msg_text(m) for m in reversed(messages) if isinstance(m, HumanMessage)), "")
         # 找到最后一个用户问题之后的工具结果
         last_human = max(i for i, m in enumerate(messages) if isinstance(m, HumanMessage)) if any(
             isinstance(m, HumanMessage) for m in messages) else -1
@@ -174,14 +200,31 @@ class RuleChatModel(BaseChatModel):
         return AIMessage(content=self._answer(question, results))
 
     def _pick_tool(self, question: str) -> dict | None:
-        expr = question.replace("等于多少", "").replace("是多少", "").strip(" ?？=")
+        if any(k in question for k in ("创建工单", "新建工单", "提工单", "报修")) and "biz_ticket_create" in self.tool_names:
+            desc = question
+            for sep in ("：", ":", "，", ","):
+                if sep in question:
+                    desc = question.split(sep, 1)[1].strip() or question
+                    break
+            title = desc[:20]
+            return {"name": "biz_ticket_create", "args": {"title": title, "description": desc, "priority": "medium"}}
+        expr = question.replace("等于多少", "").replace("是多少", "").replace("帮我算一下", "").strip(" ?？=")
         if "calculator" in self.tool_names and _ARITH.match(expr) and re.search(r"\d", expr):
             return {"name": "calculator", "args": {"expression": expr.replace("×", "*").replace("÷", "/")}}
         if any(k in question for k in ("几点", "今天几号", "星期几", "现在时间")) and "current_time" in self.tool_names:
             return {"name": "current_time", "args": {}}
-        m = re.search(r"\bT-\d+\b", question)
+        m = re.search(r"\bT-\d+\b", question, re.I)
         if m and "biz_ticket_get" in self.tool_names:
-            return {"name": "biz_ticket_get", "args": {"id": m.group(0)}}
+            return {"name": "biz_ticket_get", "args": {"id": m.group(0).upper()}}
+        om = re.search(r"\bSO-\d+\b", question, re.I)
+        if om and "biz_order_get" in self.tool_names:
+            return {"name": "biz_order_get", "args": {"id": om.group(0).upper()}}
+        if any(k in question for k in ("未关闭工单", "工单列表", "有哪些工单")) and "biz_ticket_list" in self.tool_names:
+            return {"name": "biz_ticket_list", "args": {"status": "open"}}
+        if "告警" in question and "panel_alerts" in self.tool_names:
+            return {"name": "panel_alerts", "args": {}}
+        if any(k in question for k in ("主机", "服务器状态", "离线")) and "panel_list_hosts" in self.tool_names:
+            return {"name": "panel_list_hosts", "args": {}}
         if "knowledge_search" in self.tool_names:
             return {"name": "knowledge_search", "args": {"query": question}}
         return None
@@ -189,10 +232,11 @@ class RuleChatModel(BaseChatModel):
     def _answer(self, question: str, results: list[ToolMessage]) -> str:
         parts: list[str] = []
         for r in results:
+            raw = _msg_text(r)
             try:
-                data = json.loads(r.text)
+                data = json.loads(raw)
             except (ValueError, TypeError):
-                data = r.text
+                data = raw
             if r.name == "knowledge_search" and isinstance(data, dict):
                 hits = data.get("hits") or []
                 # 排第一的资料最可信，只要有一点相关就从里面挑句子
@@ -202,8 +246,13 @@ class RuleChatModel(BaseChatModel):
                 parts.extend(keep_close(scored))
                 if not parts:
                     return "知识库中没有找到相关资料，我不确定。建议咨询对应部门确认。"
+            elif isinstance(data, dict) and data.get("status") == "rejected":
+                parts.append(f"已取消执行 {r.name}（用户拒绝了该写操作）。")
             elif isinstance(data, dict) and "error" in data:
                 parts.append(f"工具 {r.name} 执行失败：{data['error']}")
+            elif r.name == "biz_ticket_create" and isinstance(data, dict):
+                tid = data.get("id") or data.get("ticket", {}).get("id") or ""
+                parts.append(f"工单已创建成功{f'（编号 {tid}）' if tid else ''}。")
             else:
                 text = data if isinstance(data, str) else json.dumps(data, ensure_ascii=False)
                 parts.append(f"{r.name} 的结果：{text[:300]}")
@@ -229,7 +278,13 @@ class RuleLLM(CustomLLM):
         text = self._answer(prompt)
 
         def gen() -> Iterator[CompletionResponse]:
-            yield CompletionResponse(text=text, delta=text)
+            acc = ""
+            for i in range(0, len(text), 12):
+                delta = text[i:i + 12]
+                acc += delta
+                yield CompletionResponse(text=acc, delta=delta)
+            if not text:
+                yield CompletionResponse(text="", delta="")
 
         return gen()
 

@@ -81,9 +81,11 @@ func (s *Store) appendLocked(r Record) {
 		return
 	}
 	s.records = append(s.records, r)
-	if len(s.records) > s.limit {
-		s.records = s.records[len(s.records)-s.limit:]
+	if len(s.records) <= s.limit {
+		s.index[r.ID] = len(s.records) - 1
+		return
 	}
+	s.records = s.records[len(s.records)-s.limit:]
 	s.index = make(map[string]int, len(s.records))
 	for i, rec := range s.records {
 		s.index[rec.ID] = i
@@ -121,17 +123,24 @@ func (s *Store) Get(id string) (Record, bool) {
 
 // Feedback 记录用户对回答的评价（👍/👎），这是线上调优最直接的信号。
 func (s *Store) Feedback(id string, score int, note string) error {
-	r, ok := s.Get(id)
-	if !ok {
-		return os.ErrNotExist
-	}
 	if score > 0 {
 		score = 1
 	} else if score < 0 {
 		score = -1
 	}
-	r.Feedback, r.FeedbackNote = score, note
-	return s.Save(r)
+	s.mu.Lock()
+	i, ok := s.index[id]
+	if !ok {
+		s.mu.Unlock()
+		return os.ErrNotExist
+	}
+	s.records[i].Feedback = score
+	s.records[i].FeedbackNote = note
+	r := s.records[i]
+	s.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return s.col.Put(ctx, r.ID, r)
 }
 
 // Recent 返回最近的记录（新的在前）。

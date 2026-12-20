@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -22,20 +24,26 @@ type OpenAI struct {
 	EmbedModel string
 	EmbedDim   int
 	HTTP       *http.Client
-	// MaxRetries 对 429 / 5xx / 网络错误做指数退避重试。
+	// StreamIdleTimeout 控制流式输出连续无数据的空闲超时（默认 90s），避免长推理/长回答被总超时误杀。
+	StreamIdleTimeout time.Duration
+	// MaxRetries 对 429 / 5xx / 网络错误做带抖动的指数退避重试。
 	MaxRetries int
 }
 
-// NewOpenAI 创建客户端。
+// NewOpenAI 创建客户端。默认不设置硬死整个流式生命周期的 Client.Timeout，
+// 改为 ResponseHeaderTimeout（60s）+ 流式空闲超时（90s），保证长回答不断流且卡死能及时退出。
 func NewOpenAI(baseURL, apiKey, model, embedModel string, embedDim int) *OpenAI {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.ResponseHeaderTimeout = 60 * time.Second
 	return &OpenAI{
-		BaseURL:    strings.TrimRight(baseURL, "/"),
-		APIKey:     apiKey,
-		Model:      model,
-		EmbedModel: embedModel,
-		EmbedDim:   embedDim,
-		HTTP:       &http.Client{Timeout: 120 * time.Second},
-		MaxRetries: 2,
+		BaseURL:           strings.TrimRight(baseURL, "/"),
+		APIKey:            apiKey,
+		Model:             model,
+		EmbedModel:        embedModel,
+		EmbedDim:          embedDim,
+		HTTP:              &http.Client{Transport: tr},
+		StreamIdleTimeout: 90 * time.Second,
+		MaxRetries:        2,
 	}
 }
 
@@ -62,13 +70,23 @@ func (c *OpenAI) post(ctx context.Context, path string, body any) (*http.Respons
 	if err != nil {
 		return nil, err
 	}
+	client := c.HTTP
+	if client == nil {
+		client = &http.Client{Timeout: 120 * time.Second}
+	}
 	var lastErr error
+	var retryAfter time.Duration
 	for attempt := 0; attempt <= c.MaxRetries; attempt++ {
 		if attempt > 0 {
+			wait := time.Duration(attempt*attempt)*500*time.Millisecond + time.Duration(rand.IntN(250))*time.Millisecond
+			if retryAfter > 0 {
+				wait = min(retryAfter, 10*time.Second)
+				retryAfter = 0
+			}
 			select {
 			case <-ctx.Done():
 				return nil, ctx.Err()
-			case <-time.After(time.Duration(attempt*attempt) * 500 * time.Millisecond):
+			case <-time.After(wait):
 			}
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+path, bytes.NewReader(data))
@@ -79,12 +97,15 @@ func (c *OpenAI) post(ctx context.Context, path string, body any) (*http.Respons
 		if c.APIKey != "" {
 			req.Header.Set("Authorization", "Bearer "+c.APIKey)
 		}
-		resp, err := c.HTTP.Do(req)
+		resp, err := client.Do(req)
 		if err != nil {
 			lastErr = err
 			continue
 		}
 		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+			if sec, err := strconv.Atoi(strings.TrimSpace(resp.Header.Get("Retry-After"))); err == nil && sec > 0 {
+				retryAfter = time.Duration(sec) * time.Second
+			}
 			b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 			resp.Body.Close()
 			lastErr = &ErrProvider{Status: resp.StatusCode, Body: string(b)}
@@ -101,11 +122,13 @@ func (c *OpenAI) post(ctx context.Context, path string, body any) (*http.Respons
 }
 
 type wireMessage struct {
-	Role       string         `json:"role"`
-	Content    *string        `json:"content"`
-	Name       string         `json:"name,omitempty"`
-	ToolCalls  []wireToolCall `json:"tool_calls,omitempty"`
-	ToolCallID string         `json:"tool_call_id,omitempty"`
+	Role             string         `json:"role"`
+	Content          *string        `json:"content"`
+	ReasoningContent string         `json:"reasoning_content,omitempty"`
+	Reasoning        string         `json:"reasoning,omitempty"`
+	Name             string         `json:"name,omitempty"`
+	ToolCalls        []wireToolCall `json:"tool_calls,omitempty"`
+	ToolCallID       string         `json:"tool_call_id,omitempty"`
 }
 
 type wireToolCall struct {
@@ -140,7 +163,7 @@ func toWire(msgs []Message) []wireMessage {
 	return out
 }
 
-func (c *OpenAI) body(req Request, stream bool) map[string]any {
+func (c *OpenAI) body(req Request, stream, includeUsage, useSchema bool) map[string]any {
 	model := req.Model
 	if model == "" {
 		model = c.Model
@@ -152,10 +175,19 @@ func (c *OpenAI) body(req Request, stream bool) map[string]any {
 	if req.MaxTokens > 0 {
 		body["max_tokens"] = req.MaxTokens
 	}
-	if req.JSON {
+	if useSchema && req.JSONSchema != nil && len(req.JSONSchema.Schema) > 0 {
+		js := map[string]any{"name": req.JSONSchema.Name, "schema": req.JSONSchema.Schema}
+		if req.JSONSchema.Description != "" {
+			js["description"] = req.JSONSchema.Description
+		}
+		if req.JSONSchema.Strict {
+			js["strict"] = true
+		}
+		body["response_format"] = map[string]any{"type": "json_schema", "json_schema": js}
+	} else if req.JSON || req.JSONSchema != nil {
 		body["response_format"] = map[string]string{"type": "json_object"}
 	}
-	if stream {
+	if stream && includeUsage {
 		body["stream_options"] = map[string]bool{"include_usage": true}
 	}
 	if len(req.Tools) > 0 {
@@ -171,20 +203,100 @@ func (c *OpenAI) body(req Request, stream bool) map[string]any {
 }
 
 // Chat 调用 /chat/completions。onDelta 非空时使用 SSE 流式。
+// 自动兼容不支持 stream_options 或 json_schema 的网关，并解析推理模型的 reasoning_content。
 func (c *OpenAI) Chat(ctx context.Context, req Request, onDelta func(string)) (Response, error) {
 	stream := onDelta != nil
-	resp, err := c.post(ctx, "/chat/completions", c.body(req, stream))
+	includeUsage := stream
+	useSchema := req.JSONSchema != nil && len(req.JSONSchema.Schema) > 0
+
+	resp, err := c.post(ctx, "/chat/completions", c.body(req, stream, includeUsage, useSchema))
+	if err != nil {
+		var pe *ErrProvider
+		if errors.As(err, &pe) && pe.Status == http.StatusBadRequest {
+			lower := strings.ToLower(pe.Body)
+			retry := false
+			if includeUsage && (strings.Contains(lower, "stream_options") || strings.Contains(lower, "include_usage")) {
+				includeUsage = false
+				retry = true
+			}
+			if useSchema && (strings.Contains(lower, "json_schema") || strings.Contains(lower, "response_format")) {
+				useSchema = false
+				retry = true
+			}
+			if retry {
+				resp, err = c.post(ctx, "/chat/completions", c.body(req, stream, includeUsage, useSchema))
+			}
+		}
+		if err != nil {
+			return Response{}, err
+		}
+	}
+	defer resp.Body.Close()
+
+	var out Response
+	if !stream || !strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream") {
+		out, err = decodeChat(resp.Body, req.OnReasoning)
+	} else {
+		reader := io.Reader(resp.Body)
+		if idle := c.StreamIdleTimeout; idle > 0 {
+			ir := newIdleReader(ctx, resp.Body, idle)
+			defer ir.Close()
+			reader = ir
+		}
+		out, err = decodeStream(reader, onDelta, req.OnReasoning)
+	}
 	if err != nil {
 		return Response{}, err
 	}
-	defer resp.Body.Close()
-	if !stream || !strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream") {
-		return decodeChat(resp.Body)
+	// 部分兼容网关不返回 usage，用本地估算兜底，确保监控与预算始终有数
+	if out.Usage.TotalTokens == 0 {
+		pt := EstimateMessagesTokens(req.Messages)
+		ct := EstimateTokens(out.Content) + EstimateTokens(out.Reasoning)
+		for _, tc := range out.ToolCalls {
+			ct += 8 + EstimateTokens(tc.Name) + EstimateTokens(tc.Arguments)
+		}
+		out.Usage = Usage{PromptTokens: pt, CompletionTokens: ct, TotalTokens: pt + ct}
 	}
-	return decodeStream(resp.Body, onDelta)
+	return out, nil
 }
 
-func decodeChat(r io.Reader) (Response, error) {
+// idleReader 在流式读取长时间无新数据时主动关闭底层响应体，避免网络半开挂死。
+type idleReader struct {
+	r       io.ReadCloser
+	timeout time.Duration
+	timer   *time.Timer
+	cancel  context.CancelFunc
+}
+
+func newIdleReader(ctx context.Context, r io.ReadCloser, timeout time.Duration) *idleReader {
+	ictx, cancel := context.WithCancel(ctx)
+	ir := &idleReader{r: r, timeout: timeout, cancel: cancel}
+	ir.timer = time.AfterFunc(timeout, func() { _ = r.Close() })
+	go func() {
+		<-ictx.Done()
+		if ctx.Err() != nil {
+			_ = r.Close()
+		}
+	}()
+	return ir
+}
+
+func (ir *idleReader) Read(p []byte) (int, error) {
+	ir.timer.Reset(ir.timeout)
+	n, err := ir.r.Read(p)
+	if n > 0 {
+		ir.timer.Reset(ir.timeout)
+	}
+	return n, err
+}
+
+func (ir *idleReader) Close() error {
+	ir.timer.Stop()
+	ir.cancel()
+	return nil
+}
+
+func decodeChat(r io.Reader, onReasoning func(string)) (Response, error) {
 	var payload struct {
 		Model   string `json:"model"`
 		Choices []struct {
@@ -204,14 +316,21 @@ func decodeChat(r io.Reader) (Response, error) {
 	if ch.Message.Content != nil {
 		out.Content = *ch.Message.Content
 	}
+	out.Reasoning = ch.Message.ReasoningContent
+	if out.Reasoning == "" {
+		out.Reasoning = ch.Message.Reasoning
+	}
+	if out.Reasoning != "" && onReasoning != nil {
+		onReasoning(out.Reasoning)
+	}
 	for _, tc := range ch.Message.ToolCalls {
 		out.ToolCalls = append(out.ToolCalls, ToolCall{ID: tc.ID, Name: tc.Function.Name, Arguments: tc.Function.Arguments})
 	}
 	return out, validateToolCalls(out.ToolCalls)
 }
 
-// decodeStream 解析 SSE：文本增量实时回调，工具调用按 index 拼接参数。
-func decodeStream(r io.Reader, onDelta func(string)) (Response, error) {
+// decodeStream 解析 SSE：文本增量和推理增量实时回调，工具调用按 index 拼接参数并防止网关重复下发 id/name 导致拼接损坏。
+func decodeStream(r io.Reader, onDelta, onReasoning func(string)) (Response, error) {
 	scanner := bufio.NewScanner(io.LimitReader(r, 16<<20))
 	scanner.Buffer(make([]byte, 64*1024), 2<<20)
 	type part struct {
@@ -220,7 +339,7 @@ func decodeStream(r io.Reader, onDelta func(string)) (Response, error) {
 	}
 	parts := map[int]*part{}
 	var out Response
-	var content strings.Builder
+	var content, reasoning strings.Builder
 	done := false
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -236,8 +355,10 @@ func decodeStream(r io.Reader, onDelta func(string)) (Response, error) {
 			Model   string `json:"model"`
 			Choices []struct {
 				Delta struct {
-					Content   string         `json:"content"`
-					ToolCalls []wireToolCall `json:"tool_calls"`
+					Content          string         `json:"content"`
+					ReasoningContent string         `json:"reasoning_content"`
+					Reasoning        string         `json:"reasoning"`
+					ToolCalls        []wireToolCall `json:"tool_calls"`
 				} `json:"delta"`
 				FinishReason *string `json:"finish_reason"`
 			} `json:"choices"`
@@ -253,6 +374,16 @@ func decodeStream(r io.Reader, onDelta func(string)) (Response, error) {
 			out.Usage = *chunk.Usage
 		}
 		for _, ch := range chunk.Choices {
+			rDelta := ch.Delta.ReasoningContent
+			if rDelta == "" {
+				rDelta = ch.Delta.Reasoning
+			}
+			if rDelta != "" {
+				reasoning.WriteString(rDelta)
+				if onReasoning != nil {
+					onReasoning(rDelta)
+				}
+			}
 			if ch.Delta.Content != "" {
 				content.WriteString(ch.Delta.Content)
 				onDelta(ch.Delta.Content)
@@ -267,8 +398,21 @@ func decodeStream(r io.Reader, onDelta func(string)) (Response, error) {
 					p = &part{}
 					parts[idx] = p
 				}
-				p.id.WriteString(tc.ID)
-				p.name.WriteString(tc.Function.Name)
+				// 兼容部分中转网关在每个 chunk 重复发送完整 id 或 name，避免拼出 call_1call_1
+				if tc.ID != "" && p.id.String() != tc.ID {
+					if p.id.Len() == 0 {
+						p.id.WriteString(tc.ID)
+					} else if !strings.HasPrefix(p.id.String(), tc.ID) {
+						p.id.WriteString(tc.ID)
+					}
+				}
+				if tc.Function.Name != "" && p.name.String() != tc.Function.Name {
+					if p.name.Len() == 0 {
+						p.name.WriteString(tc.Function.Name)
+					} else if !strings.HasSuffix(p.name.String(), tc.Function.Name) {
+						p.name.WriteString(tc.Function.Name)
+					}
+				}
 				p.args.WriteString(tc.Function.Arguments)
 			}
 			if ch.FinishReason != nil {
@@ -283,6 +427,7 @@ func decodeStream(r io.Reader, onDelta func(string)) (Response, error) {
 		return Response{}, errors.New("模型流式响应提前中断")
 	}
 	out.Content = content.String()
+	out.Reasoning = reasoning.String()
 	keys := make([]int, 0, len(parts))
 	for k := range parts {
 		keys = append(keys, k)

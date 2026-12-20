@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, type Hit, type KBConfigView, type SearchTrace } from '../../api'
-import { Highlight, MODE_NAME, Rank, RERANK_NAME, ScoreBar, errText } from './shared'
+import { Highlight, MODE_NAME, Rank, RERANK_NAME, REWRITE_NAME, ScoreBar, WINDOW_NAME, errText } from './shared'
 
 // DebugPanel 跑一次检索并把每一步摊开：问题分词、两路召回、融合、重排、截断，以及每条候选为什么入选或落选。
 export default function DebugPanel({ cfg }: { cfg: KBConfigView | null }) {
@@ -10,6 +10,8 @@ export default function DebugPanel({ cfg }: { cfg: KBConfigView | null }) {
   const [topK, setTopK] = useState(4)
   const [candidates, setCandidates] = useState(20)
   const [minScore, setMinScore] = useState(0)
+  const [rewrite, setRewrite] = useState('none')
+  const [contextWindow, setContextWindow] = useState(0)
   const [trace, setTrace] = useState<SearchTrace | null>(null)
   const [hits, setHits] = useState<Hit[]>([])
   const [onlyFinal, setOnlyFinal] = useState(false)
@@ -23,6 +25,8 @@ export default function DebugPanel({ cfg }: { cfg: KBConfigView | null }) {
     setTopK(cfg.topK)
     setCandidates(cfg.candidates)
     setMinScore(cfg.minScore)
+    setRewrite(cfg.queryRewrite ?? 'none')
+    setContextWindow(cfg.contextWindow ?? 0)
   }, [cfg])
 
   const run = async () => {
@@ -30,7 +34,16 @@ export default function DebugPanel({ cfg }: { cfg: KBConfigView | null }) {
     setBusy(true)
     setErr('')
     try {
-      const r = await api.post<{ hits: Hit[]; trace: SearchTrace }>('/api/kb/debug', { query, mode, rerank, topK, candidates, minScore })
+      const r = await api.post<{ hits: Hit[]; trace: SearchTrace }>('/api/kb/debug', {
+        query,
+        mode,
+        rerank,
+        topK,
+        candidates,
+        minScore,
+        rewrite,
+        contextWindow: contextWindow === 0 ? -1 : contextWindow,
+      })
       setTrace(r.trace)
       setHits(r.hits ?? [])
     } catch (e) {
@@ -79,6 +92,22 @@ export default function DebugPanel({ cfg }: { cfg: KBConfigView | null }) {
           最低相关度
           <input type="number" min={0} max={0.99} step={0.05} value={minScore} onChange={(e) => setMinScore(Number(e.target.value))} />
         </label>
+        <label className="field">
+          查询改写
+          <select value={rewrite} onChange={(e) => setRewrite(e.target.value)}>
+            {(cfg?.rewriteModes ?? ['none', 'rules', 'llm']).map((m) => (
+              <option key={m} value={m}>{REWRITE_NAME[m] ?? m}</option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          上下文扩展
+          <select value={contextWindow} onChange={(e) => setContextWindow(Number(e.target.value))}>
+            {[0, 1, 2].map((w) => (
+              <option key={w} value={w}>{WINDOW_NAME[w]}</option>
+            ))}
+          </select>
+        </label>
       </div>
       {err && <p className="error">{err}</p>}
 
@@ -108,7 +137,15 @@ export default function DebugPanel({ cfg }: { cfg: KBConfigView | null }) {
           <p className="muted small">
             向量模型 {trace.embedder} · 存储 {trace.store} · 每路召回 {trace.recall} 条
             {trace.reranker && <> · 重排器 {trace.reranker}</>}
+            {trace.contextWindow ? <> · 上下文扩展 ±{trace.contextWindow} 块</> : null}
           </p>
+          {trace.rewrittenQueries && trace.rewrittenQueries.length > 0 && (
+            <p className="small">
+              <span className="muted">扩展查询：</span>
+              {trace.rewrittenQueries.map((q) => <span key={q} className="chip">{q}</span>)}
+            </p>
+          )}
+          {trace.rewriteError && <div className="warnbox">模型改写失败，已退回规则改写：{trace.rewriteError}</div>}
           {trace.rerankError && <div className="warnbox">重排失败，已退回融合排序：{trace.rerankError}</div>}
 
           <h4>最终结果（{hits.length} 条）</h4>

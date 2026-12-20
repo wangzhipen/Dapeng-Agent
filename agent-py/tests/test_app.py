@@ -119,3 +119,54 @@ def test_reindex_needs_admin(settings):
     assert admin.post("/v1/rag/local/reindex", json={"engine": "backend"}, headers=AUTH).status_code == 400
     docs = admin.get("/v1/rag/local/documents?splitter=markdown", headers=AUTH).json()
     assert len(docs["documents"]) == 7
+
+
+def _parse_sse(raw: str) -> list[tuple[str, dict]]:
+    events: list[tuple[str, dict]] = []
+    cur_event = ""
+    for line in raw.splitlines():
+        if line.startswith("event:"):
+            cur_event = line.split(":", 1)[1].strip()
+        elif line.startswith("data:") and cur_event:
+            import json
+            events.append((cur_event, json.loads(line.split(":", 1)[1].strip())))
+            cur_event = ""
+    return events
+
+
+def test_langchain_stream_and_hitl_write_confirm(settings, fake_go):
+    c = client(settings, fake_go)
+    r = c.post("/v1/agent/stream", json={"question": "创建工单：VPN 登录报错", "enableWrites": True}, headers=AUTH)
+    assert r.status_code == 200, r.text
+    evs = _parse_sse(r.text)
+    types = [e[0] for e in evs]
+    assert "confirm" in types and "done" in types
+    confirm_data = dict(evs)["confirm"]
+    assert confirm_data["tool"] == "biz_ticket_create"
+    assert len(confirm_data.get("similar", [])) == 1
+    run_id = dict(evs)["done"]["id"]
+    assert dict(evs)["done"]["status"] == "waiting_confirm"
+
+    # 批准执行：应通过 Go 的 confirm-execute 审计接口执行并续跑完成
+    r2 = c.post("/v1/agent/confirm", json={"runId": run_id, "approve": True}, headers=AUTH)
+    assert r2.status_code == 200, r2.text
+    evs2 = _parse_sse(r2.text)
+    done2 = dict(evs2)["done"]
+    assert done2["status"] == "done" and "T-9999" in done2["answer"]
+    assert any(req.url.path == "/api/tools/biz_ticket_create/confirm-execute" for req in fake_go.requests)
+
+    # 只读角色调用 confirm 应返回 403
+    viewer = client(settings, FakeGo(role="viewer"))
+    assert viewer.post("/v1/agent/confirm", json={"runId": "nope", "approve": True}, headers=AUTH).status_code == 403
+
+
+def test_llamaindex_stream_and_local_hybrid(settings, fake_go):
+    c = client(settings, fake_go)
+    r = c.post("/v1/rag/query/stream", json={
+        "question": "上海住酒店最多报多少", "engine": "local", "mode": "hybrid", "topK": 3,
+    }, headers=AUTH)
+    assert r.status_code == 200, r.text
+    evs = _parse_sse(r.text)
+    types = [e[0] for e in evs]
+    assert "citations" in types and "delta" in types and "done" in types
+    assert "500 元" in dict(evs)["done"]["answer"]

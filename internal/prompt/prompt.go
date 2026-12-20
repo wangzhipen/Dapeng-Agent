@@ -162,7 +162,9 @@ func (s *Store) List() []Template {
 	defer s.mu.RUnlock()
 	out := make([]Template, 0, len(s.items))
 	for _, t := range s.items {
-		out = append(out, *t)
+		cp := *t
+		cp.Versions = append([]Version(nil), t.Versions...)
+		out = append(out, cp)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
@@ -251,7 +253,7 @@ func (s *Store) saveLocked() error {
 	for id, t := range s.items {
 		o.Active[id] = t.Active
 		for _, v := range t.Versions {
-			if !v.CreatedAt.IsZero() {
+			if !v.Builtin {
 				o.Versions[id] = append(o.Versions[id], v)
 			}
 		}

@@ -44,10 +44,14 @@ type Config struct {
 	LLMBaseURL string
 	LLMAPIKey  string
 	LLMModel   string
-	EmbedBase  string
-	EmbedKey   string
-	EmbedModel string
-	EmbedDim   int
+	// 备选对话模型（可选）：主模型遇到 429/5xx/超时时自动故障转移
+	LLMFallbackBaseURL string
+	LLMFallbackAPIKey  string
+	LLMFallbackModel   string
+	EmbedBase          string
+	EmbedKey           string
+	EmbedModel         string
+	EmbedDim           int
 	// 重排服务（可选），为空表示不启用 api 重排
 	RerankModel string
 	RerankBase  string
@@ -112,6 +116,9 @@ func FromEnv() Config {
 	}
 	c.EmbedBase = env("EMBED_BASE_URL", c.LLMBaseURL)
 	c.EmbedKey = env("EMBED_API_KEY", c.LLMAPIKey)
+	c.LLMFallbackModel = env("LLM_FALLBACK_MODEL", "")
+	c.LLMFallbackBaseURL = env("LLM_FALLBACK_BASE_URL", c.LLMBaseURL)
+	c.LLMFallbackAPIKey = env("LLM_FALLBACK_API_KEY", c.LLMAPIKey)
 	c.EmbedDim, _ = strconv.Atoi(env("EMBED_DIM", "1536"))
 	c.RerankModel = env("RERANK_MODEL", "")
 	c.RerankBase = env("RERANK_BASE_URL", "")
@@ -198,6 +205,7 @@ type App struct {
 
 	connMu     sync.Mutex
 	shared     *tools.Registry // 各空间共用的业务系统连接器工具
+	sqlClose   func() error    // 业务 SQL 连接池关闭函数，热重载和退出时释放
 	connStatus []ConnectorStatus
 	profiles   []agent.Profile
 	defs       map[string]workflow.Definition
@@ -258,7 +266,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 
 	// 模型：界面里保存过就用保存的，否则用环境变量
 	m := a.ActiveModel()
-	a.Model = llm.NewSwitch(BuildChat(m, cfg.MockDelay))
+	a.Model = llm.NewSwitch(a.buildPlatformChat(m))
 	a.Embedder = a.startupEmbedder(ctx, m)
 	if m.Provider == "mock" {
 		slog.Warn("未配置模型，使用 Mock 模型和本地哈希向量（仅用于演示）；可在“平台管理 → 模型”里配置")
@@ -356,17 +364,24 @@ func (a *App) Runtime(ctx context.Context, ws string) (*Runtime, error) {
 		rt.kbStore = mem
 	}
 	var err error
+	rt.Model = llm.NewSwitch(a.Model)
+	if wm, err := a.Settings.WorkspaceModel(ctx, ws); err != nil {
+		return nil, err
+	} else if wm != nil {
+		rt.Model.Set(BuildChat(*wm, a.Cfg.MockDelay))
+	}
 	if rt.KB, err = rag.NewKB(ctx, rt.kbStore, a.Embedder); err != nil {
 		return nil, err
 	}
 	rt.KB.Namespace = ws
+	rt.KB.AttachModel(rt.Model)
 	if err := rt.KB.AttachAccess(ctx, store.Of(a.Store, "kb_access", ws)); err != nil {
 		return nil, fmt.Errorf("读取知识库文档的可见范围: %w", err)
 	}
 	if err := rt.KB.AttachTopics(ctx, store.Of(a.Store, "kb_topics", ws)); err != nil {
 		return nil, fmt.Errorf("读取知识库文档的分类: %w", err)
 	}
-	if err := rt.KB.Attach(ctx, store.Of(a.Store, "kb_source", ws), store.Of(a.Store, "kb_config", ws), a.Reranker); err != nil {
+	if err := rt.KB.Attach(ctx, store.Of(a.Store, "kb_source", ws), store.Of(a.Store, "kb_config", ws), a.RerankerFor(rt.Model)); err != nil {
 		return nil, fmt.Errorf("读取知识库检索配置: %w", err)
 	}
 	if rt.Prompts, err = prompt.Load(a.Path("prompts"), store.Of(a.Store, "prompt", ws)); err != nil {
@@ -386,12 +401,6 @@ func (a *App) Runtime(ctx context.Context, ws string) (*Runtime, error) {
 		if _, err := rt.Prompts.Get(p.Prompt, ""); err != nil {
 			return nil, fmt.Errorf("智能体 %s 引用的提示词 %s 不存在", p.ID, p.Prompt)
 		}
-	}
-	rt.Model = llm.NewSwitch(a.Model)
-	if wm, err := a.Settings.WorkspaceModel(ctx, ws); err != nil {
-		return nil, err
-	} else if wm != nil {
-		rt.Model.Set(BuildChat(*wm, a.Cfg.MockDelay))
 	}
 	rt.Agent = agent.New(rt.Model, rt.Tools, rt.Prompts, rt.Traces, a.profiles)
 	rt.Agent.Pending = store.Of(a.Store, "agent_pending", ws) // 等待确认的写操作，重启后仍可确认
@@ -490,6 +499,13 @@ func (a *App) SeedKnowledge(ctx context.Context) error {
 
 // Close 释放资源。
 func (a *App) Close() {
+	a.connMu.Lock()
+	sqlClose := a.sqlClose
+	a.sqlClose = nil
+	a.connMu.Unlock()
+	if sqlClose != nil {
+		_ = sqlClose()
+	}
 	for i := len(a.closers) - 1; i >= 0; i-- {
 		_ = a.closers[i]()
 	}

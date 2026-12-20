@@ -1,6 +1,6 @@
 [project]
 name = "dapeng-agent-py"
-version = "0.4.0"
+version = "0.5.0"
 description = "Dapeng-Agent 的 LangChain 智能体与 LlamaIndex 检索问答服务"
 requires-python = ">=3.11"
 dependencies = [

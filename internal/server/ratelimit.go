@@ -17,16 +17,17 @@ var trustProxy atomic.Bool
 
 // llmRoutes 是会调用大模型（或者一次触发多次调用）的接口，单独用更严格的限额，防止一个账号把模型额度用光。
 var llmRoutes = map[string]bool{
-	"POST /api/chat":                      true,
-	"POST /api/runs/{id}/confirm":         true,
-	"POST /api/frameworks/{op}":           true,
-	"POST /api/eval/run":                  true,
-	"POST /api/eval/retrieval":            true,
-	"POST /api/eval/chunking":             true,
-	"POST /api/workflows/{id}/run":        true,
-	"POST /api/tools/{name}/call":         true,
-	"POST /api/kb/debug":                  true,
-	"POST /api/admin/settings/model/test": true,
+	"POST /api/chat":                         true,
+	"POST /api/runs/{id}/confirm":            true,
+	"POST /api/frameworks/{op}":              true,
+	"POST /api/eval/run":                     true,
+	"POST /api/eval/retrieval":               true,
+	"POST /api/eval/chunking":                true,
+	"POST /api/workflows/{id}/run":           true,
+	"POST /api/tools/{name}/call":            true,
+	"POST /api/tools/{name}/confirm-execute": true,
+	"POST /api/kb/debug":                     true,
+	"POST /api/admin/settings/model/test":    true,
 }
 
 // limiter 是按键（账号或 IP）的令牌桶：容量等于每分钟限额，按限额匀速补充，允许短时间的突发。

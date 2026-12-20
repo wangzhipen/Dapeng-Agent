@@ -74,6 +74,31 @@ class FakeGo:
             hits = [{**c, "n": i + 1, "score": round(overlap(body["query"], c["text"]), 3)}
                     for i, c in enumerate(ranked[: body.get("topK", 4)])]
             return httpx.Response(200, json={"hits": hits, "durationMs": 1})
+        if path.startswith("/api/tools/") and path.endswith("/dedupe"):
+            name = path.split("/")[3]
+            spec = next((t for t in TOOLS if t["name"] == name), None)
+            if spec is None:
+                return httpx.Response(404, json={"error": f"工具 {name} 不存在"})
+            args = json.loads(req.content).get("args", {})
+            sim = []
+            if name == "biz_ticket_create" and "VPN" in str(args.get("title", "")):
+                sim = [{"id": "T-1001", "title": "VPN 无法连接", "score": 0.9}]
+            return httpx.Response(200, json={"similar": sim})
+        if path.startswith("/api/tools/") and path.endswith("/confirm-execute"):
+            name = path.split("/")[3]
+            if self.role not in ("member", "admin"):
+                return httpx.Response(403, json={"error": "需要成员权限"})
+            if req.headers.get("X-Dapeng-Confirm") != "approved":
+                return httpx.Response(400, json={"error": "缺少人工确认头"})
+            spec = next((t for t in TOOLS if t["name"] == name), None)
+            if spec is None:
+                return httpx.Response(404, json={"error": f"工具 {name} 不存在"})
+            args = json.loads(req.content).get("args", {})
+            return httpx.Response(200, json={"result": {"id": "T-9999", "status": "open", "title": args.get("title", "")}})
+        if path == "/api/internal/llm-config":
+            if not req.headers.get("X-Service-Token"):
+                return httpx.Response(401, json={"error": "未授权"})
+            return httpx.Response(200, json={"mode": "mock", "chat": {"model": "mock"}, "embed": {"model": "local-hash"}})
         if path.startswith("/api/tools/") and path.endswith("/call"):
             name = path.split("/")[3]
             spec = next((t for t in TOOLS if t["name"] == name), None)

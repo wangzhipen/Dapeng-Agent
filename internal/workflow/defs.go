@@ -329,6 +329,14 @@ func (e *Engine) DebugStep(ctx context.Context, d Definition, stepID string, inp
 	case "approval":
 		res.Note = "审批节点在正式运行时会暂停，等有权限的成员通过或驳回"
 		return done(asString(e.resolve(step.Message, run)), map[string]any{"approved": true}, nil)
+	case "notify":
+		res.Status, res.Note = "skipped", "通知节点在调试时不实际发送外部消息，只显示将要发送的内容"
+		res.Input = map[string]any{
+			"channel": step.Channel,
+			"title":   asString(e.resolve(step.Title, run)),
+			"message": asString(e.resolve(step.Message, run)),
+		}
+		return res, nil
 	case "end":
 		var out any
 		if step.Output != "" {

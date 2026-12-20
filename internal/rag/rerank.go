@@ -68,22 +68,23 @@ func (LocalReranker) Rerank(_ context.Context, query string, cands []Candidate) 
 	return out, nil
 }
 
-// longestRun 是问题中最长的一段连续文字（去掉标点后）出现在候选中的长度占比，
+// longestRun 是问题中最长的一段连续文字（去掉标点后，忽略英文大小写）出现在候选中的长度占比，
 // 用来奖励“原句命中”的候选。
 func longestRun(query, text string) float64 {
 	var q []rune
-	for _, r := range query {
-		if textutil.IsCJK(r) || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' {
+	for _, r := range strings.ToLower(query) {
+		if textutil.IsCJK(r) || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' {
 			q = append(q, r)
 		}
 	}
 	if len(q) < 2 {
 		return 0
 	}
+	lowerText := strings.ToLower(text)
 	best := 0
 	for i := range q {
 		for j := i + best + 1; j <= len(q); j++ {
-			if !strings.Contains(text, string(q[i:j])) {
+			if !strings.Contains(lowerText, string(q[i:j])) {
 				break
 			}
 			best = j - i
@@ -120,7 +121,7 @@ func (r LLMReranker) Rerank(ctx context.Context, query string, cands []Candidate
 	defer cancel()
 	resp, err := r.Model.Chat(ctx, llm.Request{
 		Messages:    []llm.Message{{Role: "system", Content: "你是检索结果相关性评审员，只输出 JSON。"}, {Role: "user", Content: b.String()}},
-		Temperature: 0, MaxTokens: 200, JSON: true,
+		Temperature: 0, MaxTokens: max(256, len(cands)*16), JSON: true,
 	}, nil)
 	if err != nil {
 		return nil, err

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, chunkLabel, fmtTime, type KBConfig, type KBConfigView, type ReindexResult } from '../../api'
-import { ChunkFields, MODE_NAME, RERANK_NAME, STRATEGY_HINT, errText } from './shared'
+import { ChunkFields, MODE_NAME, RERANK_NAME, REWRITE_NAME, STRATEGY_HINT, WINDOW_NAME, errText } from './shared'
 import { Loading } from '../../ui'
 
 // ConfigPanel 保存本空间的切分与检索配置。改了切分要重建索引才会对已有文档生效。
@@ -13,7 +13,17 @@ export default function ConfigPanel({ cfg, canEdit, onSaved }: { cfg: KBConfigVi
   const [result, setResult] = useState<ReindexResult | null>(null)
 
   useEffect(() => {
-    if (cfg) setForm({ chunk: cfg.chunk, mode: cfg.mode, topK: cfg.topK, rerank: cfg.rerank, candidates: cfg.candidates, minScore: cfg.minScore })
+    if (cfg)
+      setForm({
+        chunk: cfg.chunk,
+        mode: cfg.mode,
+        topK: cfg.topK,
+        rerank: cfg.rerank,
+        candidates: cfg.candidates,
+        minScore: cfg.minScore,
+        queryRewrite: cfg.queryRewrite ?? 'none',
+        contextWindow: cfg.contextWindow ?? 0,
+      })
   }, [cfg])
   if (!cfg || !form) return <section className="card"><Loading /></section>
 
@@ -97,7 +107,26 @@ export default function ConfigPanel({ cfg, canEdit, onSaved }: { cfg: KBConfigVi
           最低相关度
           <input type="number" min={0} max={0.99} step={0.05} value={form.minScore} disabled={!canEdit} onChange={(e) => set({ minScore: Number(e.target.value) })} />
         </label>
+        <label className="field">
+          查询改写
+          <select value={form.queryRewrite ?? 'none'} disabled={!canEdit} onChange={(e) => set({ queryRewrite: e.target.value })}>
+            {(cfg.rewriteModes ?? ['none', 'rules', 'llm']).map((m) => (
+              <option key={m} value={m}>{REWRITE_NAME[m] ?? m}</option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          上下文扩展
+          <select value={form.contextWindow ?? 0} disabled={!canEdit} onChange={(e) => set({ contextWindow: Number(e.target.value) })}>
+            {[0, 1, 2].map((w) => (
+              <option key={w} value={w}>{WINDOW_NAME[w]}</option>
+            ))}
+          </select>
+        </label>
       </div>
+      <p className="muted small">
+        查询改写可把口语问法或多轮追问扩展为书面检索句提升召回；上下文扩展会把命中块与同章节相邻块自动去重叠拼接，避免条款被切在块边界。
+      </p>
       <p className="muted small">
         本地规则重排按问题词覆盖率和小节标题打分，不花钱；大模型打分重排用当前对话模型给候选打 0~10 分，多一次模型调用；重排模型走 OpenAI 兼容的 /rerank 接口（如 bge-reranker、Jina、Cohere 兼容服务）。
       </p>

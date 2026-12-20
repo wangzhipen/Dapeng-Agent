@@ -8,6 +8,16 @@ export const RERANK_NAME: Record<string, string> = {
   llm: '大模型打分重排',
   api: '重排模型（/rerank 接口）',
 }
+export const REWRITE_NAME: Record<string, string> = {
+  none: '不改写',
+  rules: '规则口语扩展（零成本）',
+  llm: '大模型多查询改写（支持指代消解）',
+}
+export const WINDOW_NAME: Record<number, string> = {
+  0: '关闭（仅命中块）',
+  1: '前后各扩 1 块（同章节）',
+  2: '前后各扩 2 块（同章节）',
+}
 export const STRATEGY_NAME: Record<string, string> = {
   heading: '按标题层级',
   sentence: '按句子聚合',

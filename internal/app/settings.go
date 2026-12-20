@@ -44,16 +44,25 @@ func (c Config) EnvModel() settings.Model {
 	return m
 }
 
-// Reranker 按重排方式返回实现：llm 用当前对话模型，api 用模型配置里的重排服务。
-// 每次检索时读取当前配置，在界面里改了模型立即生效。
+// Reranker 按重排方式返回实现：llm 用当前平台对话模型，api 用模型配置里的重排服务。
 func (a *App) Reranker(mode string) (rag.Reranker, error) {
-	switch mode {
-	case rag.RerankLLM:
-		return rag.LLMReranker{Model: a.Model}, nil
-	case rag.RerankAPI:
-		return BuildReranker(a.ActiveModel())
+	return a.RerankerFor(a.Model)(mode)
+}
+
+// RerankerFor 为指定工作空间返回重排器工厂：llm 重排优先使用本空间自己的对话模型。
+func (a *App) RerankerFor(model llm.ChatModel) func(mode string) (rag.Reranker, error) {
+	return func(mode string) (rag.Reranker, error) {
+		switch mode {
+		case rag.RerankLLM:
+			if model == nil {
+				model = a.Model
+			}
+			return rag.LLMReranker{Model: model}, nil
+		case rag.RerankAPI:
+			return BuildReranker(a.ActiveModel())
+		}
+		return nil, fmt.Errorf("未知的重排方式 %q", mode)
 	}
-	return nil, fmt.Errorf("未知的重排方式 %q", mode)
 }
 
 // BuildReranker 按模型配置创建 /rerank 接口的重排器。
@@ -90,16 +99,30 @@ func (a *App) ModelSource() string {
 // IsMock 表示当前用的是离线演示模型。
 func (a *App) IsMock() bool { return IsMockModel(a.Model) }
 
-// IsMockModel 判断模型（可以是层层包装的 Switch）最终是不是离线演示模型。
+// IsMockModel 判断模型（可以是层层包装的 Switch 或 Fallback）最终是不是离线演示模型。
 func IsMockModel(m llm.ChatModel) bool {
 	for {
-		sw, ok := m.(*llm.Switch)
-		if !ok {
-			_, mock := m.(*llm.Mock)
-			return mock
+		if sw, ok := m.(*llm.Switch); ok {
+			m = sw.Current()
+			continue
 		}
-		m = sw.Current()
+		if fb, ok := m.(*llm.FallbackChatModel); ok {
+			m = fb.Primary()
+			continue
+		}
+		_, mock := m.(*llm.Mock)
+		return mock
 	}
+}
+
+// buildPlatformChat 创建平台对话模型；若环境变量配置了备选模型（LLM_FALLBACK_MODEL），自动包装为故障转移链。
+func (a *App) buildPlatformChat(m settings.Model) llm.ChatModel {
+	primary := BuildChat(m, a.Cfg.MockDelay)
+	if m.Provider == "mock" || a.Cfg.LLMFallbackModel == "" {
+		return primary
+	}
+	backup := llm.NewOpenAI(a.Cfg.LLMFallbackBaseURL, a.Cfg.LLMFallbackAPIKey, a.Cfg.LLMFallbackModel, "", 0)
+	return llm.NewFallback(primary, backup)
 }
 
 // BuildChat 按配置创建对话模型。
@@ -110,7 +133,7 @@ func BuildChat(m settings.Model, mockDelay time.Duration) llm.ChatModel {
 	return llm.NewOpenAI(m.BaseURL, m.APIKey, m.Model, "", 0)
 }
 
-// BuildEmbedder 按配置创建向量模型。
+// BuildEmbedder 按配置创建向量模型；真实向量模型默认加 LRU 缓存以降低重复检索的延迟和费用。
 func BuildEmbedder(m settings.Model) llm.Embedder {
 	if m.Provider == "mock" || m.EmbedModel == "" || m.EmbedModel == "local-hash" {
 		return llm.NewHashEmbedder(512)
@@ -122,7 +145,7 @@ func BuildEmbedder(m settings.Model) llm.Embedder {
 	if key == "" {
 		key = m.APIKey
 	}
-	return llm.NewOpenAI(base, key, "", m.EmbedModel, m.EmbedDim)
+	return llm.NewCachedEmbedder(llm.NewOpenAI(base, key, "", m.EmbedModel, m.EmbedDim), 2048)
 }
 
 // EmbedderPending 表示保存的向量模型和正在使用的不同（启动时保存的模型不可用、退回了哈希向量）。
@@ -143,7 +166,7 @@ func (a *App) ApplyModel(ctx context.Context, m settings.Model, by string) error
 	if err := a.Settings.SaveModel(ctx, m, by); err != nil {
 		return err
 	}
-	a.Model.Set(BuildChat(m, a.Cfg.MockDelay))
+	a.Model.Set(a.buildPlatformChat(m))
 	if changed {
 		return a.SwitchEmbedder(ctx, emb)
 	}
@@ -165,7 +188,7 @@ func (a *App) ResetModel(ctx context.Context) error {
 		return err
 	}
 	env := a.Cfg.EnvModel()
-	a.Model.Set(BuildChat(env, a.Cfg.MockDelay))
+	a.Model.Set(a.buildPlatformChat(env))
 	// 环境变量里的向量模型用不了时退回哈希向量，保证检索可用
 	emb := BuildEmbedder(env)
 	if err := ProbeEmbedder(ctx, emb); err != nil {
@@ -210,7 +233,7 @@ func TestModel(ctx context.Context, m settings.Model) ModelCheck {
 		}
 	}
 	emb := BuildEmbedder(m)
-	if o, ok := emb.(*llm.OpenAI); ok {
+	if o := unwrapOpenAIEmbedder(emb); o != nil {
 		o.MaxRetries = 0
 	}
 	vecs, err := emb.Embed(ctx, []string{"连接测试"})
@@ -358,13 +381,15 @@ func (a *App) ReloadConnectors(ctx context.Context) error {
 		seen[uc.Name] = true
 		statuses = append(statuses, st)
 	}
+	var newSQLClose func() error
 	if a.Cfg.BizDBURL != "" {
 		st := ConnectorStatus{Name: "sql", Description: "业务数据库（只读 SQL）", Source: "sql", Tools: []string{}}
 		if a.Settings.Disabled("sql") {
 			st.Disabled, st.Reason = true, "已停用"
-		} else if err := tools.RegisterSQL(shared, a.Cfg.BizDBURL, 100); err != nil {
+		} else if closeFn, err := tools.RegisterSQLWithCloser(shared, a.Cfg.BizDBURL, 100); err != nil {
 			st.Reason = err.Error()
 		} else {
+			newSQLClose = closeFn
 			st.Loaded = true
 			for _, t := range shared.List() {
 				if t.Connector == "sql" {
@@ -377,13 +402,17 @@ func (a *App) ReloadConnectors(ctx context.Context) error {
 	sort.SliceStable(statuses, func(i, j int) bool { return statuses[i].Source == "file" && statuses[j].Source != "file" })
 
 	a.connMu.Lock()
-	a.shared, a.connStatus = shared, statuses
+	oldSQLClose := a.sqlClose
+	a.shared, a.connStatus, a.sqlClose = shared, statuses, newSQLClose
 	a.connMu.Unlock()
 	a.mu.Lock()
 	for _, rt := range a.runtimes {
 		rt.Tools.SetShared(shared)
 	}
 	a.mu.Unlock()
+	if oldSQLClose != nil {
+		_ = oldSQLClose()
+	}
 	return nil
 }
 

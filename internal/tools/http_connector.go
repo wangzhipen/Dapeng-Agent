@@ -278,21 +278,36 @@ func buildHTTPTool(connector string, base *url.URL, headers map[string]string, t
 			defer cancel()
 			used := map[string]bool{}
 			var pathErr error
-			path := rePathParam.ReplaceAllStringFunc(spec.Path, func(m string) string {
-				name := m[1 : len(m)-1]
+			var plainPath, rawPath strings.Builder
+			last := 0
+			for _, loc := range rePathParam.FindAllStringSubmatchIndex(spec.Path, -1) {
+				seg := spec.Path[last:loc[0]]
+				plainPath.WriteString(seg)
+				rawPath.WriteString(seg)
+				name := spec.Path[loc[2]:loc[3]]
 				used[name] = true
 				v := fmt.Sprint(args[name])
 				if args[name] == nil || v == "" {
 					pathErr = fmt.Errorf("缺少路径参数 %s", name)
+					break
 				}
-				// PathEscape 防止 ../ 之类的路径穿越
-				return url.PathEscape(v)
-			})
+				if v == "." || v == ".." {
+					pathErr = fmt.Errorf("路径参数 %s 不合法", name)
+					break
+				}
+				plainPath.WriteString(v)
+				// PathEscape 防止 ../ 或 / 之类的路径穿越，同时配合 RawPath 避免二次转义
+				rawPath.WriteString(url.PathEscape(v))
+				last = loc[1]
+			}
+			plainPath.WriteString(spec.Path[last:])
+			rawPath.WriteString(spec.Path[last:])
 			if pathErr != nil {
 				return nil, pathErr
 			}
 			target := *base
-			target.Path = strings.TrimRight(base.Path, "/") + path
+			target.Path = strings.TrimRight(base.Path, "/") + plainPath.String()
+			target.RawPath = strings.TrimRight(base.EscapedPath(), "/") + rawPath.String()
 			q := target.Query()
 			body := map[string]any{}
 			for k, v := range args {

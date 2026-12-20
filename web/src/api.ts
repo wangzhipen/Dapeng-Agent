@@ -290,12 +290,15 @@ export interface KBConfig {
   rerank: string
   candidates: number
   minScore: number
+  queryRewrite?: string
+  contextWindow?: number
   updatedAt?: string
   updatedBy?: string
 }
 export interface KBConfigView extends KBConfig {
   strategies: string[]
   rerankModes: string[]
+  rewriteModes?: string[]
   apiRerank?: string
   chatModel: string
   embedder: string
@@ -336,6 +339,10 @@ export interface TraceEntry {
 }
 export interface SearchTrace {
   query: string
+  rewrite?: string
+  rewrittenQueries?: string[]
+  rewriteError?: string
+  contextWindow?: number
   tokens: string[]
   mode: string
   topK: number
@@ -370,7 +377,7 @@ export interface DocChunk {
   text: string
 }
 export interface AgentEvent {
-  type: 'start' | 'delta' | 'tool_call' | 'tool_result' | 'confirm' | 'citations' | 'done' | 'error'
+  type: 'start' | 'thinking' | 'delta' | 'tool_call' | 'tool_result' | 'confirm' | 'citations' | 'done' | 'error'
   runId: string
   data?: any
 }
@@ -715,13 +722,17 @@ export interface FwStep {
 }
 export interface FwAgentRun {
   framework: 'langchain'
+  runId?: string
+  status?: string
   answer: string
+  reasoning?: string
   agent: string
   prompt: string
   promptVersion: string
   steps: FwStep[]
   citations: FwCitation[]
   skippedTools: string[]
+  unverified?: string[]
   usage: { inputTokens: number; outputTokens: number }
   durationMs: number
 }
@@ -729,6 +740,8 @@ export interface FwRetriever {
   engine: 'backend' | 'local'
   mode?: string
   rerank?: string
+  rewrite?: string
+  contextWindow?: number
   splitter?: string
   chunkSize?: number
   chunkOverlap?: number

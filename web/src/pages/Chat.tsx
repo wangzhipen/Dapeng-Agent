@@ -24,6 +24,7 @@ interface Pending {
 interface Msg {
   role: 'user' | 'assistant'
   content: string
+  reasoning?: string
   runId?: string
   tools?: ToolStep[]
   citations?: Hit[]
@@ -154,6 +155,9 @@ export default function ChatPage() {
         case 'start':
           m.meta = { ...m.meta, promptVersion: e.data?.promptVersion }
           break
+        case 'thinking':
+          m.reasoning = (m.reasoning ?? '') + String(e.data ?? '')
+          break
         case 'delta':
           m.content += e.data as string
           break
@@ -174,6 +178,7 @@ export default function ChatPage() {
           break
         case 'done':
           m.content = e.data.answer
+          m.reasoning = e.data.reasoning ?? m.reasoning
           m.citations = e.data.citations ?? m.citations
           m.meta = { ...m.meta, tokens: e.data.tokens, durationMs: e.data.durationMs }
           m.unverified = e.data.unverified ?? undefined
@@ -312,6 +317,15 @@ export default function ChatPage() {
           )}
           {msgs.map((m, i) => (
             <div key={i} className={`msg ${m.role}`}>
+              {m.reasoning && (
+                <details className="tool-step" open={busy && i === msgs.length - 1 && !m.content}>
+                  <summary>
+                    <span className="risk read">推理</span>
+                    思考过程（{m.reasoning.length} 字）
+                  </summary>
+                  <pre style={{ whiteSpace: 'pre-wrap' }}>{m.reasoning}</pre>
+                </details>
+              )}
               {m.tools && m.tools.length > 0 && (
                 <div className="tool-steps">
                   {m.tools.map((t) => (

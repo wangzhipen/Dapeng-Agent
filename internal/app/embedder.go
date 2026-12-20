@@ -70,19 +70,27 @@ func (a *App) ReindexStatus() *ReindexProgress {
 	return &p
 }
 
+// unwrapOpenAIEmbedder 从可能的缓存包装里取出底层 OpenAI 客户端。
+func unwrapOpenAIEmbedder(emb llm.Embedder) *llm.OpenAI {
+	if c, ok := emb.(*llm.CachedEmbedder); ok {
+		emb = c.Unwrap()
+	}
+	o, _ := emb.(*llm.OpenAI)
+	return o
+}
+
 // ProbeEmbedder 用向量模型向量化一句话，检查能不能用、维度是否和填写的一致。
 func ProbeEmbedder(ctx context.Context, emb llm.Embedder) error {
-	if _, ok := emb.(*llm.OpenAI); !ok {
+	o := unwrapOpenAIEmbedder(emb)
+	if o == nil {
 		return nil // 本地哈希向量不需要检查
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	if o, ok := emb.(*llm.OpenAI); ok {
-		old := o.MaxRetries
-		o.MaxRetries = 0 // 检查时不重试，尽快给出结论
-		defer func() { o.MaxRetries = old }()
-	}
-	vecs, err := emb.Embed(ctx, []string{"连接测试"})
+	old := o.MaxRetries
+	o.MaxRetries = 0 // 检查时不重试，尽快给出结论
+	defer func() { o.MaxRetries = old }()
+	vecs, err := o.Embed(ctx, []string{"连接测试"})
 	switch {
 	case err != nil:
 		return fmt.Errorf("%w：%s 调用失败：%v", ErrEmbedder, emb.Name(), err)

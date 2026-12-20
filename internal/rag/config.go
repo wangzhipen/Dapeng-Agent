@@ -27,15 +27,19 @@ type Config struct {
 	// Candidates 是送去重排的候选条数。
 	Candidates int `json:"candidates"`
 	// MinScore 低于它的结果不返回（0~1，0 表示不过滤）。
-	MinScore  float64   `json:"minScore"`
-	UpdatedAt time.Time `json:"updatedAt,omitzero"`
-	UpdatedBy string    `json:"updatedBy,omitempty"`
+	MinScore float64 `json:"minScore"`
+	// QueryRewrite 是默认查询改写方式：none | rules | llm。
+	QueryRewrite string `json:"queryRewrite,omitempty"`
+	// ContextWindow 是命中块向同章节前后扩展的相邻块数（0 不扩展，1 或 2 扩展）。
+	ContextWindow int       `json:"contextWindow,omitempty"`
+	UpdatedAt     time.Time `json:"updatedAt,omitzero"`
+	UpdatedBy     string    `json:"updatedBy,omitempty"`
 }
 
 // DefaultConfig 是默认检索配置。
 func DefaultConfig() Config {
 	// 最低相关度默认 0.1：相关度很低的片段只会带来不相干的引用
-	return Config{Chunk: DefaultChunkOptions, Mode: "hybrid", TopK: 4, Rerank: RerankNone, Candidates: 20, MinScore: 0.1}
+	return Config{Chunk: DefaultChunkOptions, Mode: "hybrid", TopK: 4, Rerank: RerankNone, Candidates: 20, MinScore: 0.1, QueryRewrite: RewriteNone, ContextWindow: 0}
 }
 
 // ErrInvalidConfig 表示检索配置不合法。
@@ -74,6 +78,15 @@ func (c Config) Normalize() (Config, error) {
 	}
 	if c.MinScore < 0 || c.MinScore >= 1 {
 		return c, fmt.Errorf("%w: 最低相关度需在 0 到 1 之间", ErrInvalidConfig)
+	}
+	if c.QueryRewrite == "" {
+		c.QueryRewrite = RewriteNone
+	}
+	if !slices.Contains(RewriteModes, c.QueryRewrite) {
+		return c, fmt.Errorf("%w: 未知的查询改写方式 %q", ErrInvalidConfig, c.QueryRewrite)
+	}
+	if c.ContextWindow < 0 || c.ContextWindow > 2 {
+		return c, fmt.Errorf("%w: 上下文扩展窗口需在 0 到 2 之间", ErrInvalidConfig)
 	}
 	return c, nil
 }
@@ -241,14 +254,12 @@ func (kb *KB) DocChunks(id string) ([]Chunk, error) {
 	if _, ok := kb.docs[id]; !ok {
 		return nil, ErrDocNotFound
 	}
-	var out []Chunk
-	for _, c := range kb.bm25.chunks {
-		if c.DocID == id {
-			c.Vector = nil // 只看内容，不把向量发给前端
-			out = append(out, c)
-		}
+	src := kb.bm25.byDoc[id]
+	out := make([]Chunk, len(src))
+	for i, c := range src {
+		c.Vector = nil // 只看内容，不把向量发给前端
+		out[i] = c
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Index < out[j].Index })
 	return out, nil
 }
 
@@ -296,6 +307,7 @@ func (kb *KB) Sandbox(ctx context.Context, chunk ChunkOptions) (*KB, error) {
 	cfg.Chunk = chunk
 	sb.cfg = cfg
 	sb.rerankers = kb.rerankers
+	sb.model = kb.curModel()
 	sb.Namespace = kb.Namespace
 	kb.mu.RLock()
 	sb.access = make(map[string]Access, len(kb.access)) // 调参沙箱和正式知识库用同一套可见范围
@@ -341,12 +353,13 @@ func (kb *KB) BackfillDir(ctx context.Context, dir string) (int, error) {
 			title = strings.TrimSuffix(filepath.Base(source), filepath.Ext(source))
 		}
 		text := strings.TrimSpace(string(data))
+		text, _ = RedactSecrets(text)
 		id := DocID(source)
 		if kb.Namespace != "" {
 			id = DocID(kb.Namespace + "\x00" + source)
 		}
 		doc, ok := kb.Doc(id)
-		if !ok || doc.Hash != contentHash(title, text) {
+		if !ok || doc.Hash != contentHash(title, text, doc.Tags) {
 			return nil
 		}
 		var src source_

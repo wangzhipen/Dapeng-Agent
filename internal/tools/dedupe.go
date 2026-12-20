@@ -76,9 +76,13 @@ func FindSimilar(ctx context.Context, reg *Registry, t *Tool, args map[string]an
 	var res []Similar
 	for _, it := range items {
 		score := Similarity(query, joinFields(it, d.Fields))
-		// 标题单独比一次：标题几乎一样、描述写法不同的也算重复
-		if ts := Similarity(fmt.Sprint(args[d.Fields[0]]), fmt.Sprint(it[d.Fields[0]])); ts*0.9 > score {
-			score = ts * 0.9
+		// 标题单独比一次：标题几乎一样、描述写法不同的也算重复；任一方缺失字段时不比较，避免 <nil> 假阳性
+		a0, okA := nonEmptyStr(args[d.Fields[0]])
+		b0, okB := nonEmptyStr(it[d.Fields[0]])
+		if okA && okB {
+			if ts := Similarity(a0, b0); ts*0.9 > score {
+				score = ts * 0.9
+			}
 		}
 		if score < min {
 			continue
@@ -89,7 +93,9 @@ func FindSimilar(ctx context.Context, reg *Registry, t *Tool, args map[string]an
 				fields[k] = v
 			}
 		}
-		res = append(res, Similar{ID: fmt.Sprint(it[idKey]), Title: fmt.Sprint(it[titleKey]), Score: float64(int(score*100+0.5)) / 100, Fields: fields})
+		idVal, _ := nonEmptyStr(it[idKey])
+		titleVal, _ := nonEmptyStr(it[titleKey])
+		res = append(res, Similar{ID: idVal, Title: titleVal, Score: float64(int(score*100+0.5)) / 100, Fields: fields})
 	}
 	sort.SliceStable(res, func(i, j int) bool { return res[i].Score > res[j].Score })
 	if len(res) > 3 {
@@ -123,6 +129,14 @@ func termSet(s string) map[string]bool {
 		m[t] = true
 	}
 	return m
+}
+
+func nonEmptyStr(v any) (string, bool) {
+	if v == nil {
+		return "", false
+	}
+	s := strings.TrimSpace(fmt.Sprint(v))
+	return s, s != ""
 }
 
 func joinFields(m map[string]any, fields []string) string {

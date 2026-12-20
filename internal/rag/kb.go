@@ -48,6 +48,16 @@ type SearchOptions struct {
 	Rerank string
 	// Candidates 是送去重排的候选数。
 	Candidates int
+	// Rewrite: none | rules | llm；空表示沿用知识库配置。
+	Rewrite string
+	// ContextWindow 相邻同章节块扩展半径（1 或 2）；0 沿用配置，< 0 强制关闭。
+	ContextWindow int
+	// Topics 显式限定只检索这些分类（当 ctx 未设置 WithScope 时生效，供 API 与 agent-py 透传智能体知识范围）。
+	Topics []string
+	// MaxPerDoc 限制同一篇文档最多入选多少条（<= 0 不限制），避免长文档垄断 TopK。
+	MaxPerDoc int
+	// History 最近对话片段，用于 llm 查询改写时的指代消解。
+	History []string
 }
 
 // KB 是知识库：组合向量存储、Embedding 模型和内存 BM25 索引。
@@ -66,6 +76,8 @@ type KB struct {
 	meta *store.Collection
 	// rerankers 按重排方式提供实现，由应用注入（llm / api 依赖平台的模型配置）。
 	rerankers func(mode string) (Reranker, error)
+	// model 是本空间的对话模型（用于 llm 查询改写），可为 nil。
+	model llm.ChatModel
 
 	mu    sync.RWMutex
 	cfg   Config
@@ -116,6 +128,19 @@ func (kb *KB) Rebind(ctx context.Context, st Store, emb llm.Embedder) error {
 	return kb.reload(ctx)
 }
 
+// AttachModel 注入对话模型（支持 Switch 热切换），用于 llm 模式的查询改写。
+func (kb *KB) AttachModel(m llm.ChatModel) {
+	kb.mu.Lock()
+	kb.model = m
+	kb.mu.Unlock()
+}
+
+func (kb *KB) curModel() llm.ChatModel {
+	kb.mu.RLock()
+	defer kb.mu.RUnlock()
+	return kb.model
+}
+
 func (kb *KB) reload(ctx context.Context) error {
 	chunks, err := kb.curStore().Chunks(ctx)
 	if err != nil {
@@ -125,11 +150,11 @@ func (kb *KB) reload(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	idx := newBM25(chunks)
 	m := map[string]Document{}
 	for _, d := range docs {
 		m[d.ID] = d
 	}
+	idx := newBM25(chunks, m)
 	kb.mu.Lock()
 	kb.bm25, kb.docs, kb.ready = idx, m, true
 	kb.mu.Unlock()
@@ -182,7 +207,7 @@ func (kb *KB) ingest(ctx context.Context, title, source, text string, tags []str
 	if title == "" {
 		title = strings.TrimSuffix(filepath.Base(source), filepath.Ext(source))
 	}
-	hash := contentHash(title, text)
+	hash := contentHash(title, text, tags)
 	id := kb.idOf(source)
 	// 同一来源会覆盖原文档：看不到原文档的人不能借重新上传覆盖它（重建索引用的 ctx 不受限制）
 	if !force && !kb.CanSee(ctx, id) {
@@ -235,8 +260,14 @@ func (kb *KB) ingest(ctx context.Context, title, source, text string, tags []str
 	return doc, kb.reload(ctx)
 }
 
-func contentHash(title, text string) string {
-	sum := sha256.Sum256([]byte(title + "\x00" + text))
+func contentHash(title, text string, tags []string) string {
+	payload := title + "\x00" + text
+	if len(tags) > 0 {
+		cp := append([]string(nil), tags...)
+		sort.Strings(cp)
+		payload += "\x00" + strings.Join(cp, ",")
+	}
+	sum := sha256.Sum256([]byte(payload))
 	return hex.EncodeToString(sum[:])
 }
 
@@ -353,18 +384,22 @@ func round3(x float64) float64 { return math.Round(x*1000) / 1000 }
 type bm25Index struct {
 	chunks []Chunk
 	byID   map[string]Chunk
+	byDoc  map[string][]Chunk
 	tf     []map[string]int
 	length []int
 	df     map[string]int
 	avgLen float64
 }
 
-func newBM25(chunks []Chunk) *bm25Index {
-	idx := &bm25Index{chunks: chunks, byID: map[string]Chunk{}, df: map[string]int{}}
+func newBM25(chunks []Chunk, docs map[string]Document) *bm25Index {
+	idx := &bm25Index{chunks: chunks, byID: map[string]Chunk{}, byDoc: map[string][]Chunk{}, df: map[string]int{}}
 	total := 0
 	for _, c := range chunks {
 		idx.byID[c.ID] = c
-		toks := textutil.Tokens(c.Heading + "\n" + c.Text)
+		idx.byDoc[c.DocID] = append(idx.byDoc[c.DocID], c)
+		// 把文档标题纳入 BM25 索引，避免仅出现在标题里的核心词漏召回
+		docTitle := docs[c.DocID].Title
+		toks := textutil.Tokens(docTitle + "\n" + c.Heading + "\n" + c.Text)
 		tf := map[string]int{}
 		for _, t := range toks {
 			tf[t]++
@@ -375,6 +410,9 @@ func newBM25(chunks []Chunk) *bm25Index {
 		idx.tf = append(idx.tf, tf)
 		idx.length = append(idx.length, len(toks))
 		total += len(toks)
+	}
+	for docID := range idx.byDoc {
+		sort.Slice(idx.byDoc[docID], func(i, j int) bool { return idx.byDoc[docID][i].Index < idx.byDoc[docID][j].Index })
 	}
 	if len(chunks) > 0 {
 		idx.avgLen = float64(total) / float64(len(chunks))

@@ -25,16 +25,32 @@ func (s *Server) history(c *call) eval.History {
 // ---- 知识库检索调试 ----
 
 type searchReq struct {
-	Query      string  `json:"query"`
-	TopK       int     `json:"topK"`
-	Mode       string  `json:"mode"`
-	Rerank     string  `json:"rerank"`
-	Candidates int     `json:"candidates"`
-	MinScore   float64 `json:"minScore"`
+	Query         string   `json:"query"`
+	TopK          int      `json:"topK"`
+	Mode          string   `json:"mode"`
+	Rerank        string   `json:"rerank"`
+	Candidates    int      `json:"candidates"`
+	MinScore      float64  `json:"minScore"`
+	Rewrite       string   `json:"rewrite"`
+	ContextWindow int      `json:"contextWindow"`
+	Topics        []string `json:"topics"`
+	MaxPerDoc     int      `json:"maxPerDoc"`
+	History       []string `json:"history"`
 }
 
 func (q searchReq) options() rag.SearchOptions {
-	return rag.SearchOptions{TopK: min(q.TopK, 20), Mode: q.Mode, Rerank: q.Rerank, Candidates: min(q.Candidates, 50), MinScore: q.MinScore}
+	return rag.SearchOptions{
+		TopK:          min(q.TopK, 20),
+		Mode:          q.Mode,
+		Rerank:        q.Rerank,
+		Candidates:    min(q.Candidates, 50),
+		MinScore:      q.MinScore,
+		Rewrite:       q.Rewrite,
+		ContextWindow: min(q.ContextWindow, 2),
+		Topics:        q.Topics,
+		MaxPerDoc:     q.MaxPerDoc,
+		History:       q.History,
+	}
 }
 
 func (s *Server) kbSearch(w http.ResponseWriter, r *http.Request, c *call) {
@@ -153,8 +169,9 @@ func (s *Server) kbDocChunks(w http.ResponseWriter, r *http.Request, c *call) {
 
 type kbConfigView struct {
 	rag.Config
-	Strategies  []string `json:"strategies"`
-	RerankModes []string `json:"rerankModes"`
+	Strategies   []string `json:"strategies"`
+	RerankModes  []string `json:"rerankModes"`
+	RewriteModes []string `json:"rewriteModes"`
 	// APIRerank 表示是否配置了重排模型（api 重排可用）。
 	APIRerank   string `json:"apiRerank,omitempty"`
 	ChatModel   string `json:"chatModel"`
@@ -164,7 +181,7 @@ type kbConfigView struct {
 }
 
 func (s *Server) kbConfigBody(r *http.Request, c *call) kbConfigView {
-	v := kbConfigView{Config: c.RT.KB.Config(), Strategies: rag.Strategies, RerankModes: rag.RerankModes, ChatModel: c.RT.Model.Name()}
+	v := kbConfigView{Config: c.RT.KB.Config(), Strategies: rag.Strategies, RerankModes: rag.RerankModes, RewriteModes: rag.RewriteModes, ChatModel: c.RT.Model.Name()}
 	if m := s.App.ActiveModel(); m.RerankModel != "" {
 		v.APIRerank = m.RerankModel
 	}

@@ -1,21 +1,22 @@
 """LlamaIndex 检索问答，两种检索器可以切换、对比：
 
-- backend：自定义 BaseRetriever，调 Go 后端 /api/kb/search（混合检索 + 重排 + 空间权限）；
+- backend：自定义 BaseRetriever，调 Go 后端 /api/kb/search（支持混合检索 + 重排 + 查询改写 + 上下文扩展 + 空间/文档权限）；
 - local：LlamaIndex 自己的流水线：读 knowledge/ 下的文档 → 节点切分（SentenceSplitter 或
-  MarkdownNodeParser）→ 向量化 → VectorStoreIndex，持久化到磁盘。
+  MarkdownNodeParser）→ 向量化 → VectorStoreIndex 持久化，同时支持纯向量与本地 BM25+Vector RRF 混合检索。
 
-两种检索器都接同一个 RetrieverQueryEngine（中文问答模板，资料按 [编号] 标注，便于引用）。
+两种检索器都接同一个 RetrieverQueryEngine（支持同步和 SSE 流式输出，资料按 [编号] 标注便于引用）。
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import math
 import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from llama_index.core import (Document, PromptTemplate, StorageContext, VectorStoreIndex,
                               load_index_from_storage)
@@ -28,6 +29,7 @@ from llama_index.core.retrievers import BaseRetriever
 from llama_index.core.schema import NodeWithScore, QueryBundle, TextNode
 
 from .backend import Backend
+from .mock import tokens as tokenize
 
 QA_TEMPLATE = PromptTemplate(
     "你是公司内部的知识库助手。下面是检索到的资料，每段以 [编号] 开头。\n"
@@ -51,17 +53,29 @@ def char_tokenizer(text: str) -> list[str]:
 
 
 class BackendRetriever(BaseRetriever):
-    """调 Go 后端检索，空间、权限、检索方式和重排都由后端决定。"""
+    """调 Go 后端检索，空间、权限、检索方式、查询改写、上下文扩展和重排都由后端决定。"""
 
     def __init__(self, backend: Backend, top_k: int = 4, mode: str = "", rerank: str = "",
-                 min_score: float | None = None):
+                 min_score: float | None = None, topics: list[str] | None = None,
+                 rewrite: str = "", context_window: int = 0):
         super().__init__()
         self.backend, self.top_k, self.mode, self.rerank = backend, top_k, mode, rerank
         self.min_score = min_score
+        self.topics = topics
+        self.rewrite = rewrite
+        self.context_window = context_window
 
     def _retrieve(self, query_bundle: QueryBundle) -> list[NodeWithScore]:
-        hits = self.backend.search(query_bundle.query_str, top_k=self.top_k, mode=self.mode, rerank=self.rerank,
-                                   min_score=self.min_score)
+        hits = self.backend.search(
+            query_bundle.query_str,
+            top_k=self.top_k,
+            mode=self.mode,
+            rerank=self.rerank,
+            min_score=self.min_score,
+            topics=self.topics,
+            rewrite=self.rewrite,
+            context_window=self.context_window,
+        )
         out = []
         for h in hits:
             node = TextNode(text=h.get("text", ""), id_=h.get("chunkId") or None, metadata={
@@ -69,6 +83,87 @@ class BackendRetriever(BaseRetriever):
                 "doc_id": h.get("docId", "")})
             out.append(NodeWithScore(node=node, score=float(h.get("score") or 0)))
         return out
+
+
+class _LocalBM25:
+    """轻量级本地 Okapi BM25 索引，与 LlamaIndex 向量检索 RRF 融合形成本地混合检索。"""
+
+    def __init__(self, nodes: list[TextNode]):
+        self.nodes = nodes
+        self.tf: list[dict[str, int]] = []
+        self.lengths: list[int] = []
+        self.df: dict[str, int] = {}
+        total = 0
+        for n in nodes:
+            md = n.metadata or {}
+            text = f"{md.get('title', '')}\n{md.get('heading', '')}\n{n.get_content()}"
+            toks = tokenize(text)
+            counts: dict[str, int] = {}
+            for t in toks:
+                counts[t] = counts.get(t, 0) + 1
+            for t in counts:
+                self.df[t] = self.df.get(t, 0) + 1
+            self.tf.append(counts)
+            self.lengths.append(len(toks))
+            total += len(toks)
+        self.avg_len = (total / len(nodes)) if nodes else 1.0
+
+    def search(self, query: str, top_k: int) -> list[NodeWithScore]:
+        k1, b = 1.5, 0.75
+        n_docs = len(self.nodes)
+        if n_docs == 0:
+            return []
+        q_toks = tokenize(query)
+        scored: list[NodeWithScore] = []
+        for i, node in enumerate(self.nodes):
+            score = 0.0
+            tf_map = self.tf[i]
+            dl = self.lengths[i]
+            for t in q_toks:
+                f = tf_map.get(t, 0)
+                if f == 0:
+                    continue
+                df = self.df.get(t, 0)
+                idf = math.log(1.0 + (n_docs - df + 0.5) / (df + 0.5))
+                score += idf * f * (k1 + 1.0) / (f + k1 * (1.0 - b + b * dl / max(self.avg_len, 1.0)))
+            if score > 0:
+                scored.append(NodeWithScore(node=node, score=score))
+        scored.sort(key=lambda x: (-float(x.score or 0.0), x.node.node_id))
+        return scored[:top_k]
+
+
+class LocalHybridRetriever(BaseRetriever):
+    """LlamaIndex 本地检索器：支持 pure vector / keyword(BM25) / hybrid(Vector + BM25 RRF 融合)。"""
+
+    def __init__(self, index: VectorStoreIndex, bm25: _LocalBM25, top_k: int = 4, mode: str = "hybrid"):
+        super().__init__()
+        self._vec = index.as_retriever(similarity_top_k=max(top_k * 4, 16))
+        self._bm25 = bm25
+        self._top_k = top_k
+        self._mode = mode or "hybrid"
+
+    def _retrieve(self, query_bundle: QueryBundle) -> list[NodeWithScore]:
+        if self._mode == "vector":
+            return self._vec.retrieve(query_bundle)[: self._top_k]
+        if self._mode == "keyword":
+            return self._bm25.search(query_bundle.query_str, self._top_k)
+
+        recall = max(self._top_k * 4, 16)
+        vec_hits = self._vec.retrieve(query_bundle)[:recall]
+        kw_hits = self._bm25.search(query_bundle.query_str, recall)
+        rrf_k = 60.0
+        scores: dict[str, float] = {}
+        nodes: dict[str, TextNode] = {}
+        for rank, item in enumerate(vec_hits, 1):
+            nid = item.node.node_id
+            nodes[nid] = item.node
+            scores[nid] = scores.get(nid, 0.0) + 1.0 / (rrf_k + rank)
+        for rank, item in enumerate(kw_hits, 1):
+            nid = item.node.node_id
+            nodes[nid] = item.node
+            scores[nid] = scores.get(nid, 0.0) + 1.0 / (rrf_k + rank)
+        ranked = sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))[: self._top_k]
+        return [NodeWithScore(node=nodes[nid], score=round(sc, 5)) for nid, sc in ranked]
 
 
 class NumberNodes(BaseNodePostprocessor):
@@ -163,18 +258,22 @@ def _fingerprint(docs: list[Document], cfg: LocalConfig, embed: BaseEmbedding) -
 
 
 class LocalIndex:
-    """LlamaIndex 本地向量索引。文档、切分参数或向量模型变了才重建，否则从磁盘加载。"""
+    """LlamaIndex 本地索引（支持向量 + BM25 混合检索）。文档、切分参数或向量模型变了才重建，否则从磁盘加载。"""
 
     def __init__(self, knowledge_dir: Path, index_dir: Path, embed: BaseEmbedding):
         self.knowledge_dir, self.index_dir, self.embed = knowledge_dir, index_dir, embed
         self._lock = threading.Lock()
-        self._cache: dict[LocalConfig, tuple[str, VectorStoreIndex, dict]] = {}
+        self._cache: dict[LocalConfig, tuple[str, VectorStoreIndex, _LocalBM25, dict]] = {}
 
     def _dir(self, cfg: LocalConfig) -> Path:
         name = f"{cfg.splitter}-{cfg.chunk_size}-{cfg.chunk_overlap}"
         return self.index_dir / name
 
     def get(self, cfg: LocalConfig, force: bool = False) -> tuple[VectorStoreIndex, dict]:
+        index, _, meta = self._get_all(cfg, force=force)
+        return index, meta
+
+    def _get_all(self, cfg: LocalConfig, force: bool = False) -> tuple[VectorStoreIndex, _LocalBM25, dict]:
         cfg.validate()
         docs = load_documents(self.knowledge_dir)
         if not docs:
@@ -183,7 +282,7 @@ class LocalIndex:
         with self._lock:
             cached = self._cache.get(cfg)
             if cached and cached[0] == fp and not force:
-                return cached[1], cached[2]
+                return cached[1], cached[2], cached[3]
             d = self._dir(cfg)
             meta_file = d / "dapeng.json"
             if not force and meta_file.exists():
@@ -191,9 +290,10 @@ class LocalIndex:
                 if meta.get("fingerprint") == fp:
                     ctx = StorageContext.from_defaults(persist_dir=str(d))
                     index = load_index_from_storage(ctx, embed_model=self.embed)
+                    bm25 = _LocalBM25(list(index.docstore.docs.values()))
                     meta["loadedFrom"] = "disk"
-                    self._cache[cfg] = (fp, index, meta)
-                    return index, meta
+                    self._cache[cfg] = (fp, index, bm25, meta)
+                    return index, bm25, meta
             start = time.monotonic()
             nodes = []
             for doc in docs:
@@ -207,6 +307,7 @@ class LocalIndex:
                     n.excluded_llm_metadata_keys = list(n.metadata.keys())
                     nodes.append(n)
             index = VectorStoreIndex(nodes, embed_model=self.embed, show_progress=False)
+            bm25 = _LocalBM25(nodes)
             d.mkdir(parents=True, exist_ok=True)
             index.storage_context.persist(persist_dir=str(d))
             meta = {"fingerprint": fp, "config": cfg.__dict__, "label": cfg.label, "documents": len(docs),
@@ -215,11 +316,13 @@ class LocalIndex:
                     "builtAt": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
             meta_file.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
             meta["loadedFrom"] = "built"
-            self._cache[cfg] = (fp, index, meta)
-            return index, meta
+            self._cache[cfg] = (fp, index, bm25, meta)
+            return index, bm25, meta
 
-    def retriever(self, cfg: LocalConfig, top_k: int = 4) -> BaseRetriever:
-        index, _ = self.get(cfg)
+    def retriever(self, cfg: LocalConfig, top_k: int = 4, mode: str = "vector") -> BaseRetriever:
+        index, bm25, _ = self._get_all(cfg)
+        if mode in ("hybrid", "keyword"):
+            return LocalHybridRetriever(index, bm25, top_k=top_k, mode=mode)
         return index.as_retriever(similarity_top_k=top_k)
 
     def documents(self, cfg: LocalConfig) -> dict:
@@ -257,3 +360,39 @@ def query(retriever: BaseRetriever, llm: LLM, question: str) -> dict:
     return {"framework": "llamaindex", "answer": str(resp).strip(),
             "citations": [hit(n, i) for i, n in enumerate(resp.source_nodes, 1)],
             "durationMs": int((time.monotonic() - start) * 1000)}
+
+
+def stream_query(retriever: BaseRetriever, llm: LLM, question: str, label: str = "") -> Iterator[str]:
+    """流式 LlamaIndex 问答，输出标准 SSE data 行（start / citations / delta / done / error）。"""
+    start = time.monotonic()
+    yield f"data: {json.dumps({'type': 'start', 'runId': '', 'data': {'framework': 'llamaindex', 'retriever': label}}, ensure_ascii=False)}\n\n"
+    try:
+        engine = RetrieverQueryEngine.from_args(
+            retriever,
+            llm=llm,
+            text_qa_template=QA_TEMPLATE,
+            node_postprocessors=[NumberNodes()],
+            response_mode="compact",
+            streaming=True,
+        )
+        resp = engine.query(question)
+        cites = [hit(n, i) for i, n in enumerate(getattr(resp, "source_nodes", []) or [], 1)]
+        yield f"data: {json.dumps({'type': 'citations', 'runId': '', 'data': cites}, ensure_ascii=False)}\n\n"
+        parts: list[str] = []
+        gen = getattr(resp, "response_gen", None)
+        if gen is not None:
+            for tok in gen:
+                s = str(tok)
+                if s:
+                    parts.append(s)
+                    yield f"data: {json.dumps({'type': 'delta', 'runId': '', 'data': s}, ensure_ascii=False)}\n\n"
+        else:
+            s = str(resp).strip()
+            if s:
+                parts.append(s)
+                yield f"data: {json.dumps({'type': 'delta', 'runId': '', 'data': s}, ensure_ascii=False)}\n\n"
+        answer = "".join(parts).strip()
+        done = {"answer": answer, "citations": cites, "retriever": label, "durationMs": int((time.monotonic() - start) * 1000)}
+        yield f"data: {json.dumps({'type': 'done', 'runId': '', 'data': done}, ensure_ascii=False)}\n\n"
+    except Exception as exc:  # noqa: BLE001
+        yield f"data: {json.dumps({'type': 'error', 'runId': '', 'data': str(exc)}, ensure_ascii=False)}\n\n"

@@ -243,7 +243,7 @@ var (
 )
 
 // StepTypes 是支持的步骤类型。
-var StepTypes = []string{"tool", "retrieve", "llm", "agent", "condition", "approval", "http", "code", "set", "loop", "end"}
+var StepTypes = []string{"tool", "retrieve", "llm", "agent", "condition", "approval", "notify", "http", "code", "set", "loop", "end"}
 
 // loopBodyTypes 是循环体里允许的步骤类型（不能等待审批，也不能跳转）。
 var loopBodyTypes = map[string]bool{"tool": true, "retrieve": true, "llm": true, "agent": true, "http": true, "code": true, "set": true}

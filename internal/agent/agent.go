@@ -64,7 +64,7 @@ func LoadProfiles(path string) ([]Profile, error) {
 
 // Event 是推送给前端的流式事件。
 type Event struct {
-	Type  string `json:"type"` // start | delta | tool_call | tool_result | confirm | citations | done | error
+	Type  string `json:"type"` // start | thinking | delta | tool_call | tool_result | confirm | citations | done | error
 	RunID string `json:"runId"`
 	Data  any    `json:"data,omitempty"`
 }
@@ -89,6 +89,7 @@ type Run struct {
 	PromptVersion string         `json:"promptVersion"`
 	Status        string         `json:"status"`
 	Answer        string         `json:"answer"`
+	Reasoning     string         `json:"reasoning,omitempty"`
 	Citations     []rag.Hit      `json:"citations"`
 	Pending       *PendingCall   `json:"pending,omitempty"`
 	DryRunCalls   []llm.ToolCall `json:"dryRunCalls,omitempty"`
@@ -100,6 +101,7 @@ type Run struct {
 	profile    Profile
 	step       int
 	started    time.Time
+	pausedAt   time.Time
 }
 
 // Input 是一次对话的输入。
@@ -125,6 +127,8 @@ type Agent struct {
 	ToolTimeout time.Duration
 	// MaxToolResult 工具结果写回对话时最多保留的字符数。
 	MaxToolResult int
+	// MaxContextTokens 发送给模型的上下文预算（估算 token 数），超过时按预算裁剪最早历史。
+	MaxContextTokens int
 	// Now 用于测试。
 	Now func() time.Time
 
@@ -139,7 +143,7 @@ type Agent struct {
 // New 创建运行时。
 func New(model llm.ChatModel, reg *tools.Registry, prompts *prompt.Store, traces *trace.Store, profiles []Profile) *Agent {
 	a := &Agent{Model: model, Tools: reg, Prompts: prompts, Traces: traces, Profiles: map[string]Profile{},
-		ToolTimeout: 30 * time.Second, MaxToolResult: 6000, Now: time.Now, waiting: map[string]*Run{}}
+		ToolTimeout: 30 * time.Second, MaxToolResult: 6000, MaxContextTokens: 24000, Now: time.Now, waiting: map[string]*Run{}}
 	for _, p := range profiles {
 		if p.MaxSteps <= 0 {
 			p.MaxSteps = 6
@@ -205,8 +209,19 @@ func (a *Agent) Chat(ctx context.Context, in Input, emit func(Event)) (*Run, err
 	if err != nil {
 		return nil, err
 	}
-	msgs := append([]llm.Message{{Role: "system", Content: system}}, historyMessages(in.History)...)
+	hist := historyMessages(in.History)
+	// 把压缩回顾并入唯一的一条 system 消息，兼容禁止多条 system 消息的网关（如部分 Anthropic/Gemini/vLLM 代理）
+	if len(hist) > 0 && hist[0].Role == "system" {
+		system = system + "\n\n" + hist[0].Content
+		hist = hist[1:]
+	}
+	msgs := make([]llm.Message, 0, len(hist)+2)
+	msgs = append(msgs, llm.Message{Role: "system", Content: system})
+	msgs = append(msgs, hist...)
 	msgs = append(msgs, llm.Message{Role: "user", Content: q})
+	if a.MaxContextTokens > 0 {
+		msgs = llm.FitMessages(msgs, a.MaxContextTokens)
+	}
 	kind := in.Kind
 	if kind == "" {
 		kind = "chat"
@@ -249,10 +264,14 @@ func (a *Agent) Confirm(ctx context.Context, runID string, approve bool, emit fu
 	pending := run.Pending
 	run.Pending = nil
 	run.Status = "running"
-	tool, _ := a.Tools.Get(pending.Tool)
+	tool, okTool := a.Tools.Get(pending.Tool)
 	approved := approve
 	if approve {
-		a.execute(ctx, run, tool, pending.Call, pending.Args, &approved, emit)
+		if !okTool || tool == nil {
+			a.toolError(run, pending.Call, fmt.Errorf("工具 %s 已被停用或删除，无法执行", pending.Tool), emit)
+		} else {
+			a.execute(ctx, run, tool, pending.Call, pending.Args, &approved, emit)
+		}
 	} else {
 		run.Messages = append(run.Messages, llm.Message{Role: "tool", ToolCallID: pending.Call.ID, Name: pending.Tool, Content: `{"status":"rejected","message":"用户拒绝执行该操作，请不要重试，向用户说明即可。"}`})
 		run.Trace.Steps = append(run.Trace.Steps, trace.Step{Type: "approval", Name: pending.Tool, Input: pending.Call.Arguments, Approved: &approved, Risk: string(pending.Risk)})
@@ -268,6 +287,10 @@ func (a *Agent) Confirm(ctx context.Context, runID string, approve bool, emit fu
 func (a *Agent) Waiting(runID string) (*Run, bool) {
 	a.mu.Lock()
 	r, ok := a.waiting[runID]
+	if ok && !r.pausedAt.IsZero() && a.Now().UTC().Sub(r.pausedAt) > PendingTTL {
+		delete(a.waiting, runID)
+		ok = false
+	}
 	a.mu.Unlock()
 	if ok {
 		return r, true
@@ -277,10 +300,17 @@ func (a *Agent) Waiting(runID string) (*Run, bool) {
 
 func (a *Agent) loop(ctx context.Context, run *Run, dryRun bool, emit func(Event)) error {
 	specs := a.Tools.Specs(run.profile.Tools)
+	onReason := func(d string) {
+		emit(Event{Type: "thinking", RunID: run.ID, Data: d})
+	}
 	for run.step < run.profile.MaxSteps {
 		run.step++
 		start := time.Now()
-		resp, err := a.Model.Chat(ctx, llm.Request{Messages: run.Messages, Tools: specs, Temperature: 0.2}, func(d string) {
+		msgs := run.Messages
+		if a.MaxContextTokens > 0 {
+			msgs = llm.FitMessages(msgs, a.MaxContextTokens)
+		}
+		resp, err := a.Model.Chat(ctx, llm.Request{Messages: msgs, Tools: specs, Temperature: 0.2, OnReasoning: onReason}, func(d string) {
 			emit(Event{Type: "delta", RunID: run.ID, Data: d})
 		})
 		step := trace.Step{Type: "llm", Name: a.Model.Name(), Tokens: resp.Usage.TotalTokens, DurationMS: time.Since(start).Milliseconds()}
@@ -292,6 +322,12 @@ func (a *Agent) loop(ctx context.Context, run *Run, dryRun bool, emit func(Event
 				return a.finish(run, "cancelled", ctx.Err(), emit)
 			}
 			return a.finish(run, "error", err, emit)
+		}
+		if resp.Reasoning != "" {
+			if run.Reasoning != "" {
+				run.Reasoning += "\n\n"
+			}
+			run.Reasoning += resp.Reasoning
 		}
 		if len(resp.ToolCalls) > 0 {
 			names := make([]string, len(resp.ToolCalls))
@@ -314,13 +350,33 @@ func (a *Agent) loop(ctx context.Context, run *Run, dryRun bool, emit func(Event
 		}
 	}
 	// 步数用尽：再给模型一次机会，不带工具，基于已有信息直接作答
-	resp, err := a.Model.Chat(ctx, llm.Request{Messages: append(run.Messages, llm.Message{Role: "user", Content: "已达到工具调用次数上限，请根据目前获得的信息直接回答；信息不足就说明还缺什么。"})}, func(d string) {
+	start := time.Now()
+	finalMsgs := append(append([]llm.Message(nil), run.Messages...), llm.Message{Role: "user", Content: "已达到工具调用次数上限，请根据目前获得的信息直接回答；信息不足就说明还缺什么。"})
+	if a.MaxContextTokens > 0 {
+		finalMsgs = llm.FitMessages(finalMsgs, a.MaxContextTokens)
+	}
+	resp, err := a.Model.Chat(ctx, llm.Request{Messages: finalMsgs, OnReasoning: onReason}, func(d string) {
 		emit(Event{Type: "delta", RunID: run.ID, Data: d})
 	})
+	step := trace.Step{Type: "llm", Name: a.Model.Name(), Tokens: resp.Usage.TotalTokens, DurationMS: time.Since(start).Milliseconds()}
 	if err != nil {
+		step.Error = err.Error()
+		run.Trace.Steps = append(run.Trace.Steps, step)
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return a.finish(run, "cancelled", ctx.Err(), emit)
+		}
 		return a.finish(run, "error", err, emit)
 	}
+	if resp.Reasoning != "" {
+		if run.Reasoning != "" {
+			run.Reasoning += "\n\n"
+		}
+		run.Reasoning += resp.Reasoning
+	}
+	step.Output = truncate(resp.Content, 500)
+	run.Trace.Steps = append(run.Trace.Steps, step)
 	run.Answer = resp.Content
+	run.Messages = append(run.Messages, llm.Message{Role: "assistant", Content: resp.Content})
 	run.Trace.Tokens += resp.Usage.TotalTokens
 	return a.finish(run, "done", nil, emit)
 }
@@ -358,8 +414,15 @@ func (a *Agent) handleCalls(ctx context.Context, run *Run, calls []llm.ToolCall,
 				run.Pending.Similar = sim
 			}
 			run.Status = "waiting_confirm"
+			run.pausedAt = a.Now().UTC()
 			a.mu.Lock()
 			a.waiting[run.ID] = run
+			// 顺手清理内存里已超时的待确认运行，避免无持久化时泄漏
+			for id, wr := range a.waiting {
+				if id != run.ID && !wr.pausedAt.IsZero() && run.pausedAt.Sub(wr.pausedAt) > PendingTTL {
+					delete(a.waiting, id)
+				}
+			}
 			a.mu.Unlock()
 			a.savePending(run)
 			run.Trace.Status = "waiting_confirm"
@@ -393,7 +456,16 @@ func (a *Agent) toolError(run *Run, call llm.ToolCall, err error, emit func(Even
 }
 
 func (a *Agent) execute(ctx context.Context, run *Run, tool *tools.Tool, call llm.ToolCall, args map[string]any, approved *bool, emit func(Event)) {
-	tctx, cancel := context.WithTimeout(rag.WithScope(ctx, run.profile.Knowledge), a.ToolTimeout)
+	var recentQ []string
+	for _, m := range run.Messages {
+		if m.Role == "user" && strings.TrimSpace(m.Content) != "" {
+			recentQ = append(recentQ, m.Content)
+		}
+	}
+	if len(recentQ) > 4 {
+		recentQ = recentQ[len(recentQ)-4:]
+	}
+	tctx, cancel := context.WithTimeout(rag.WithHistory(rag.WithScope(ctx, run.profile.Knowledge), recentQ), a.ToolTimeout)
 	start := time.Now()
 	out, err := tool.Run(tctx, args)
 	cancel()
@@ -446,7 +518,11 @@ func (a *Agent) finish(run *Run, status string, err error, emit func(Event)) err
 		emit(Event{Type: "error", RunID: run.ID, Data: err.Error()})
 		return err
 	}
-	emit(Event{Type: "done", RunID: run.ID, Data: map[string]any{"answer": run.Answer, "citations": run.Citations, "tokens": run.Trace.Tokens, "durationMs": run.Trace.DurationMS, "tools": run.ToolsUsed, "unverified": run.Unverified}})
+	doneData := map[string]any{"answer": run.Answer, "citations": run.Citations, "tokens": run.Trace.Tokens, "durationMs": run.Trace.DurationMS, "tools": run.ToolsUsed, "unverified": run.Unverified}
+	if run.Reasoning != "" {
+		doneData["reasoning"] = run.Reasoning
+	}
+	emit(Event{Type: "done", RunID: run.ID, Data: doneData})
 	return nil
 }
 

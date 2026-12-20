@@ -151,6 +151,8 @@ func (s *Server) Handler() http.Handler {
 	ws("GET /api/agents", v, func(w http.ResponseWriter, r *http.Request, c *call) { writeJSON(w, 200, c.RT.Agent.ListProfiles()) })
 	ws("GET /api/tools", v, func(w http.ResponseWriter, r *http.Request, c *call) { writeJSON(w, 200, c.RT.Tools.List()) })
 	ws("POST /api/tools/{name}/call", v, s.callTool)
+	ws("POST /api/tools/{name}/dedupe", v, s.dedupeTool)
+	ws("POST /api/tools/{name}/confirm-execute", m, s.confirmExecuteTool)
 	ws("POST /api/chat", v, s.chat)
 	ws("GET /api/conversations", v, s.listConversations)
 	ws("POST /api/conversations", v, s.createConversation)
@@ -221,6 +223,7 @@ func (s *Server) Handler() http.Handler {
 	ws("GET /api/frameworks/status", v, s.frameworksStatus)
 	ws("POST /api/frameworks/{op}", v, s.frameworksProxy)
 	ws("GET /api/frameworks/{op}", v, s.frameworksProxy)
+	mux.HandleFunc("GET /api/internal/llm-config", s.internalLLMConfig)
 
 	// 评测和观测
 	ws("GET /api/eval/cases", v, s.evalCases)

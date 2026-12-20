@@ -15,21 +15,25 @@ import (
 )
 
 // Trace 记录一次检索的完整过程，用于在“检索调试”页面逐步查看：
-// 问题被切成了哪些词、向量和关键词各自召回了什么、融合后的排序、重排前后的变化，以及最终为什么留下或被丢掉。
+// 问题改写与切词、向量和关键词各自召回了什么、融合后的排序、重排前后的变化、上下文扩展，以及最终为什么留下或被丢掉。
 type Trace struct {
-	Query      string       `json:"query"`
-	Tokens     []string     `json:"tokens"` // 参与关键词匹配和覆盖率计算的词元
-	Mode       string       `json:"mode"`
-	TopK       int          `json:"topK"`
-	Recall     int          `json:"recall"` // 每一路召回的条数
-	MinScore   float64      `json:"minScore"`
-	Rerank     string       `json:"rerank"`
-	Reranker   string       `json:"reranker,omitempty"`
-	RerankErr  string       `json:"rerankError,omitempty"`
-	Embedder   string       `json:"embedder"`
-	Store      string       `json:"store"`
-	Stages     []Stage      `json:"stages"`
-	Candidates []TraceEntry `json:"candidates"`
+	Query            string       `json:"query"`
+	Rewrite          string       `json:"rewrite,omitempty"`
+	RewrittenQueries []string     `json:"rewrittenQueries,omitempty"`
+	RewriteErr       string       `json:"rewriteError,omitempty"`
+	ContextWindow    int          `json:"contextWindow,omitempty"`
+	Tokens           []string     `json:"tokens"` // 参与关键词匹配和覆盖率计算的词元
+	Mode             string       `json:"mode"`
+	TopK             int          `json:"topK"`
+	Recall           int          `json:"recall"` // 每一路召回的条数
+	MinScore         float64      `json:"minScore"`
+	Rerank           string       `json:"rerank"`
+	Reranker         string       `json:"reranker,omitempty"`
+	RerankErr        string       `json:"rerankError,omitempty"`
+	Embedder         string       `json:"embedder"`
+	Store            string       `json:"store"`
+	Stages           []Stage      `json:"stages"`
+	Candidates       []TraceEntry `json:"candidates"`
 }
 
 // Stage 是检索的一个阶段及其耗时。
@@ -62,7 +66,7 @@ type TraceEntry struct {
 	Matched     []string `json:"matched"`           // 命中的问题词元
 }
 
-// Search 检索：向量召回 + BM25 关键词召回 → RRF 融合 → 相关度过滤 → （可选）重排 → 取前 K 条。
+// Search 检索：可选查询改写 → 向量召回 + BM25 关键词召回 → RRF 融合 → 相关度过滤 → （可选）重排 → 取前 K 条 → （可选）相邻上下文扩展。
 func (kb *KB) Search(ctx context.Context, query string, opt SearchOptions) ([]Hit, error) {
 	hits, _, err := kb.search(ctx, query, opt, false)
 	return hits, err
@@ -77,6 +81,9 @@ func (kb *KB) search(ctx context.Context, query string, opt SearchOptions, debug
 	query = strings.TrimSpace(query)
 	if query == "" {
 		return nil, nil, errors.New("检索内容为空")
+	}
+	if len(opt.Topics) > 0 && len(ScopeFrom(ctx)) == 0 {
+		ctx = WithScope(ctx, opt.Topics)
 	}
 	cfg := kb.Config()
 	st, emb := kb.backend()
@@ -93,6 +100,22 @@ func (kb *KB) search(ctx context.Context, query string, opt SearchOptions, debug
 		opt.Candidates = cfg.Candidates
 	}
 	opt.Candidates = max(opt.Candidates, opt.TopK)
+	if opt.Rewrite == "" {
+		opt.Rewrite = cfg.QueryRewrite
+		if opt.Rewrite == "" {
+			opt.Rewrite = RewriteNone
+		}
+	}
+	win := opt.ContextWindow
+	switch {
+	case win < 0:
+		win = 0
+	case win == 0:
+		win = cfg.ContextWindow
+	}
+	if win > 2 {
+		win = 2
+	}
 	switch {
 	case opt.MinScore < 0:
 		opt.MinScore = 0
@@ -103,6 +126,9 @@ func (kb *KB) search(ctx context.Context, query string, opt SearchOptions, debug
 	case "hybrid", "vector", "keyword":
 	default:
 		return nil, nil, fmt.Errorf("未知的检索方式 %q", opt.Mode)
+	}
+	if !slices.Contains(RewriteModes, opt.Rewrite) {
+		return nil, nil, fmt.Errorf("未知的查询改写方式 %q", opt.Rewrite)
 	}
 	recall := max(opt.TopK*5, 20, opt.Candidates)
 	// 看不到的文档在召回时就去掉，连检索调试里也不出现；有受限文档时多召回一些，免得结果变少
@@ -121,12 +147,40 @@ func (kb *KB) search(ctx context.Context, query string, opt SearchOptions, debug
 		recall *= 2
 	}
 
-	tr := &Trace{Query: query, Mode: opt.Mode, TopK: opt.TopK, Recall: recall, MinScore: opt.MinScore, Rerank: opt.Rerank, Embedder: emb.Name(), Store: st.Name()}
+	tr := &Trace{Query: query, Rewrite: opt.Rewrite, ContextWindow: win, Mode: opt.Mode, TopK: opt.TopK, Recall: recall, MinScore: opt.MinScore, Rerank: opt.Rerank, Embedder: emb.Name(), Store: st.Name()}
 	clock := time.Now()
 	stage := func(name string, n int) {
 		now := time.Now()
 		tr.Stages = append(tr.Stages, Stage{Name: name, MS: math.Round(float64(now.Sub(clock).Microseconds())/10) / 100, Count: n})
 		clock = now
+	}
+
+	// 可选：查询改写与多查询扩展（口语规整 / LLM 指代消解与子查询生成）
+	queries := []string{query}
+	switch opt.Rewrite {
+	case RewriteRules:
+		queries = ExpandQueryRules(query)
+		if len(queries) > 1 {
+			tr.RewrittenQueries = queries[1:]
+		}
+		stage("查询改写（规则）", len(queries))
+	case RewriteLLM:
+		hist := opt.History
+		if len(hist) == 0 {
+			hist = HistoryFrom(ctx)
+		}
+		qs, err := ExpandQueryLLM(ctx, kb.curModel(), query, hist)
+		if err != nil {
+			tr.RewriteErr = err.Error()
+			slog.Warn("查询改写失败，退回规则改写", "err", err)
+		}
+		if len(qs) > 0 {
+			queries = qs
+		}
+		if len(queries) > 1 {
+			tr.RewrittenQueries = queries[1:]
+		}
+		stage("查询改写（模型）", len(queries))
 	}
 
 	cands := map[string]*TraceEntry{}
@@ -140,41 +194,75 @@ func (kb *KB) search(ctx context.Context, query string, opt SearchOptions, debug
 	}
 	const rrfK = 60.0
 	if opt.Mode != "keyword" {
-		vecs, err := emb.Embed(ctx, []string{query})
+		vecs, err := emb.Embed(ctx, queries)
 		if err != nil {
 			return nil, nil, fmt.Errorf("向量化问题失败: %w", err)
 		}
-		stage("问题向量化", 1)
-		res, err := st.VectorSearch(ctx, vecs[0], recall)
-		if err != nil {
-			return nil, nil, err
+		stage("问题向量化", len(queries))
+		vecTotal := 0
+		for qi, vec := range vecs {
+			res, err := st.VectorSearch(ctx, vec, recall)
+			if err != nil {
+				return nil, nil, err
+			}
+			if see != nil {
+				res = slices.DeleteFunc(res, func(r Scored) bool { return !see(r.Chunk.DocID) })
+			}
+			weight := 1.0
+			if qi > 0 {
+				weight = 0.7
+			}
+			for rank, r := range res {
+				c := get(r.Chunk)
+				score := round3(r.Score)
+				if c.VectorRank == 0 || rank+1 < c.VectorRank {
+					c.VectorRank = rank + 1
+				}
+				if score > c.Vector {
+					c.Vector = score
+				}
+				c.RRF += weight / (rrfK + float64(rank+1))
+			}
+			vecTotal += len(res)
 		}
-		if see != nil {
-			res = slices.DeleteFunc(res, func(r Scored) bool { return !see(r.Chunk.DocID) })
-		}
-		for rank, r := range res {
-			c := get(r.Chunk)
-			c.VectorRank, c.Vector = rank+1, round3(r.Score)
-			c.RRF += 1 / (rrfK + float64(rank+1))
-		}
-		stage("向量召回", len(res))
+		stage("向量召回", vecTotal)
 	}
 	kb.mu.RLock()
 	idx, docs := kb.bm25, kb.docs
 	kb.mu.RUnlock()
 	qTokens := textutil.Tokens(query)
-	tr.Tokens = significant(qTokens)
+	allTokens := append([]string(nil), qTokens...)
+	for _, eq := range queries[1:] {
+		allTokens = append(allTokens, textutil.Tokens(eq)...)
+	}
+	tr.Tokens = significant(allTokens)
 	if opt.Mode != "vector" {
-		res := idx.search(qTokens, recall)
-		if see != nil {
-			res = slices.DeleteFunc(res, func(r Scored) bool { return !see(r.Chunk.DocID) })
+		kwTotal := 0
+		for qi, qstr := range queries {
+			toks := qTokens
+			weight := 1.0
+			if qi > 0 {
+				toks = textutil.Tokens(qstr)
+				weight = 0.7
+			}
+			res := idx.search(toks, recall)
+			if see != nil {
+				res = slices.DeleteFunc(res, func(r Scored) bool { return !see(r.Chunk.DocID) })
+			}
+			for rank, r := range res {
+				c := get(r.Chunk)
+				score := round3(r.Score)
+				if c.KeywordRank == 0 || rank+1 < c.KeywordRank {
+					c.KeywordRank = rank + 1
+				}
+				if score > c.BM25 {
+					c.BM25 = score
+				}
+				c.RRF += weight / (rrfK + float64(rank+1))
+			}
+			kwTotal += len(res)
 		}
-		for rank, r := range res {
-			c := get(r.Chunk)
-			c.KeywordRank, c.BM25 = rank+1, round3(r.Score)
-			c.RRF += 1 / (rrfK + float64(rank+1))
-		}
-		stage("关键词召回（BM25）", len(res))
+		stage("关键词召回（BM25）", kwTotal)
 	}
 
 	list := make([]*TraceEntry, 0, len(cands))
@@ -186,11 +274,30 @@ func (kb *KB) search(ctx context.Context, query string, opt SearchOptions, debug
 		doc := docs[c.DocID]
 		c.Title, c.Source = doc.Title, doc.Source
 		full := doc.Title + " " + c.Heading + " " + c.Text
-		c.Coverage = round3(coverage(qTokens, full))
+		cov := coverage(qTokens, full)
+		if len(queries) > 1 {
+			for _, eq := range queries[1:] {
+				if ec := coverage(textutil.Tokens(eq), full) * 0.85; ec > cov {
+					cov = ec
+				}
+			}
+		}
+		c.Coverage = round3(cov)
 		c.Matched = matched(tr.Tokens, full)
-		c.Score = round3(0.5*math.Max(c.Vector, 0) + 0.5*c.Coverage)
-		if opt.Mode == "keyword" {
+		switch opt.Mode {
+		case "keyword":
 			c.Score = c.Coverage
+		case "hybrid":
+			// 仅当片段未被向量路召回（VectorRank==0）且有效词覆盖率足够（Coverage>=0.25）时，
+			// 用归一化 BM25 补足语义分，既防止精确编号/专有名词漏网，又不会把无关查询误抬高。
+			sem := math.Max(c.Vector, 0)
+			if c.VectorRank == 0 && c.BM25 > 0 && c.Coverage >= 0.25 {
+				bm25Norm := c.BM25 / (c.BM25 + 6.0)
+				sem = math.Max(sem, bm25Norm*c.Coverage)
+			}
+			c.Score = round3(0.5*sem + 0.5*c.Coverage)
+		default:
+			c.Score = round3(0.5*math.Max(c.Vector, 0) + 0.5*c.Coverage)
 		}
 		c.RRF = math.Round(c.RRF*1e5) / 1e5
 		list = append(list, c)
@@ -253,15 +360,21 @@ func (kb *KB) search(ctx context.Context, query string, opt SearchOptions, debug
 		stage("重排（"+rr.Name()+"）", len(pool))
 	}
 
-	var hits []Hit
+	hits := []Hit{}
+	docCount := map[string]int{}
 	for _, c := range kept {
 		if c.Dropped != "" {
+			continue
+		}
+		if opt.MaxPerDoc > 0 && docCount[c.DocID] >= opt.MaxPerDoc {
+			c.Dropped = fmt.Sprintf("同一文档已入选 %d 条", opt.MaxPerDoc)
 			continue
 		}
 		if len(hits) >= opt.TopK {
 			c.Dropped = fmt.Sprintf("排在第 %d 条之后", opt.TopK)
 			continue
 		}
+		docCount[c.DocID]++
 		c.FinalRank = len(hits) + 1
 		hits = append(hits, Hit{
 			N: c.FinalRank, ChunkID: c.ChunkID, DocID: c.DocID, Title: c.Title, Source: c.Source,
@@ -269,6 +382,10 @@ func (kb *KB) search(ctx context.Context, query string, opt SearchOptions, debug
 		})
 	}
 	stage("取前 K 条", len(hits))
+	if win > 0 && len(hits) > 0 {
+		hits = expandContext(hits, idx, win)
+		stage("上下文扩展", len(hits))
+	}
 	if !debug {
 		return hits, nil, nil
 	}
