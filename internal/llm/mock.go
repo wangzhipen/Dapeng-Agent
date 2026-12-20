@@ -402,6 +402,28 @@ func describeToolResult(name, content string) string {
 			if st, ok := obj["status"].(string); ok && st != "" {
 				out += "，当前状态：" + st
 			}
+			if tws, ok := obj["_triggeredWorkflows"].([]any); ok && len(tws) > 0 {
+				var names []string
+				for _, item := range tws {
+					if m, ok := item.(map[string]any); ok {
+						n, _ := m["workflowName"].(string)
+						if n == "" {
+							n, _ = m["workflow"].(string)
+						}
+						rid, _ := m["runId"].(string)
+						if n != "" {
+							if rid != "" {
+								names = append(names, fmt.Sprintf("「%s」(%s)", n, rid))
+							} else {
+								names = append(names, "「"+n+"」")
+							}
+						}
+					}
+				}
+				if len(names) > 0 {
+					out += "；已自动联动触发工作流：" + strings.Join(names, "、")
+				}
+			}
 			return out + "。"
 		}
 	}

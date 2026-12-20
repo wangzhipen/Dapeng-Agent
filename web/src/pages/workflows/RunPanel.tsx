@@ -28,6 +28,11 @@ export const RUN_STATUS: Record<string, string> = {
 
 export function triggerText(t: string): string {
   if (t.startsWith('test')) return '试运行'
+  if (t.startsWith('event:')) {
+    const tool = t.slice(6).split(':')[0]
+    return `工具联动(${tool})`
+  }
+  if (t.startsWith('agent')) return '智能体触发'
   if (t.startsWith('manual')) return '手动'
   if (t === 'webhook') return 'Webhook'
   if (t === 'schedule') return '定时'

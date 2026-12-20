@@ -425,6 +425,25 @@ func (a *App) Runtime(ctx context.Context, ws string) (*Runtime, error) {
 	if err := rt.Workflows.AttachStore(ctx, store.Of(a.Store, "workflow_def", ws), store.Of(a.Store, "workflow_def_version", ws), store.Of(a.Store, "workflow_hook", ws)); err != nil {
 		return nil, fmt.Errorf("读取工作流定义: %w", err)
 	}
+	if err := a.registerWorkflowTools(rt); err != nil {
+		return nil, fmt.Errorf("注册工作流工具: %w", err)
+	}
+	rt.Agent.OnToolDone = func(tctx context.Context, toolName string, args map[string]any, result any, source string) []map[string]any {
+		runs := rt.Workflows.TriggerByTool(tctx, toolName, args, result, source)
+		if len(runs) == 0 {
+			return nil
+		}
+		out := make([]map[string]any, 0, len(runs))
+		for _, r := range runs {
+			out = append(out, map[string]any{
+				"runId":        r.RunID,
+				"workflow":     r.Workflow,
+				"workflowName": r.WorkflowName,
+				"status":       r.Status,
+			})
+		}
+		return out
+	}
 	a.runtimes[ws] = rt
 	if a.Scheduler != nil {
 		a.Scheduler.Register(ws, rt.Workflows)
@@ -499,6 +518,17 @@ func (a *App) SeedKnowledge(ctx context.Context) error {
 
 // Close 释放资源。
 func (a *App) Close() {
+	a.mu.Lock()
+	rts := make([]*Runtime, 0, len(a.runtimes))
+	for _, rt := range a.runtimes {
+		rts = append(rts, rt)
+	}
+	a.mu.Unlock()
+	for _, rt := range rts {
+		if rt.Workflows != nil {
+			rt.Workflows.Close()
+		}
+	}
 	a.connMu.Lock()
 	sqlClose := a.sqlClose
 	a.sqlClose = nil

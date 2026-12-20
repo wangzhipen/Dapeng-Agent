@@ -9,7 +9,7 @@ agents:
     prompt: assistant
     knowledge: [hr, finance, it, product]
     max_steps: 6
-    tools: [knowledge_search, calculator, current_time, biz_ticket_get, biz_ticket_list, biz_ticket_create, biz_employee_find]
+    tools: [knowledge_search, calculator, current_time, biz_ticket_get, biz_ticket_list, biz_ticket_create, biz_employee_find, workflow_list, workflow_run, workflow_status]
     examples:
       - 出差去上海，住宿每晚最多报销多少？
       - VPN 一直提示认证失败怎么办？
@@ -22,7 +22,7 @@ agents:
     prompt: ops-assistant
     knowledge: [ops]
     max_steps: 6
-    tools: [panel_list_hosts, panel_host_monitor, panel_alerts, knowledge_search, biz_ticket_create, current_time]
+    tools: [panel_list_hosts, panel_host_monitor, panel_alerts, knowledge_search, biz_ticket_create, current_time, workflow_list, workflow_run, workflow_status]
     examples:
       - 现在服务器状态怎么样，有哪些主机离线？
       - db-01 现在的监控数据怎么样？
@@ -35,7 +35,7 @@ agents:
     prompt: assistant
     knowledge: [product, finance]
     max_steps: 6
-    tools: [biz_order_get, knowledge_search, calculator, sql_tables, sql_query]
+    tools: [biz_order_get, knowledge_search, calculator, sql_tables, sql_query, workflow_list, workflow_run, workflow_status]
     examples:
       - 订单 SO-20261208 现在是什么状态？
       - 门店批量订单怎么退货？

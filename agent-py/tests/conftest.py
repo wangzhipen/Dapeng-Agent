@@ -94,7 +94,10 @@ class FakeGo:
             if spec is None:
                 return httpx.Response(404, json={"error": f"工具 {name} 不存在"})
             args = json.loads(req.content).get("args", {})
-            return httpx.Response(200, json={"result": {"id": "T-9999", "status": "open", "title": args.get("title", "")}})
+            out = {"result": {"id": "T-9999", "status": "open", "title": args.get("title", "")}}
+            if name == "biz_ticket_create":
+                out["triggeredWorkflows"] = [{"runId": "wf_auto1", "workflow": "ticket-triage", "workflowName": "工单智能分派", "status": "running"}]
+            return httpx.Response(200, json=out)
         if path == "/api/internal/llm-config":
             if not req.headers.get("X-Service-Token"):
                 return httpx.Response(401, json={"error": "未授权"})

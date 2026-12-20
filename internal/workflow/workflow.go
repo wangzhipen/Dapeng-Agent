@@ -33,6 +33,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -57,6 +58,9 @@ type Definition struct {
 	// Schedule 例如 "@every 1h"、"@daily 09:00"，由 automation 包按时触发。
 	Schedule       string            `yaml:"schedule" json:"schedule,omitempty"`
 	ScheduleInputs map[string]string `yaml:"schedule_inputs" json:"scheduleInputs,omitempty"`
+	// OnTool 指定工具执行成功后自动触发本工作流（例如 biz_ticket_create 自动触发工单分派）。
+	OnTool       string            `yaml:"on_tool,omitempty" json:"onTool,omitempty"`
+	OnToolInputs map[string]string `yaml:"on_tool_inputs,omitempty" json:"onToolInputs,omitempty"`
 	// Category 是模板分类，只用于“从模板新建”时分组展示。
 	Category string `yaml:"category,omitempty" json:"category,omitempty"`
 
@@ -88,23 +92,29 @@ type Input struct {
 
 // Step 是一个步骤。
 type Step struct {
-	ID          string         `yaml:"id" json:"id"`
-	Name        string         `yaml:"name" json:"name"`
-	Type        string         `yaml:"type" json:"type"`
-	Tool        string         `yaml:"tool,omitempty" json:"tool,omitempty"`
-	Args        map[string]any `yaml:"args,omitempty" json:"args,omitempty"`
-	AutoApprove bool           `yaml:"auto_approve,omitempty" json:"autoApprove,omitempty"`
-	Query       string         `yaml:"query,omitempty" json:"query,omitempty"`
-	TopK        int            `yaml:"top_k,omitempty" json:"topK,omitempty"`
-	Prompt      string         `yaml:"prompt,omitempty" json:"prompt,omitempty"`
-	Vars        map[string]any `yaml:"vars,omitempty" json:"vars,omitempty"`
-	JSON        bool           `yaml:"json,omitempty" json:"json,omitempty"`
-	Agent       string         `yaml:"agent,omitempty" json:"agent,omitempty"`
-	Question    string         `yaml:"question,omitempty" json:"question,omitempty"`
-	If          string         `yaml:"if,omitempty" json:"if,omitempty"`
-	Then        string         `yaml:"then,omitempty" json:"then,omitempty"`
-	Else        string         `yaml:"else,omitempty" json:"else,omitempty"`
-	Message     string         `yaml:"message,omitempty" json:"message,omitempty"`
+	ID            string         `yaml:"id" json:"id"`
+	Name          string         `yaml:"name" json:"name"`
+	Type          string         `yaml:"type" json:"type"`
+	Tool          string         `yaml:"tool,omitempty" json:"tool,omitempty"`
+	Args          map[string]any `yaml:"args,omitempty" json:"args,omitempty"`
+	AutoApprove   bool           `yaml:"auto_approve,omitempty" json:"autoApprove,omitempty"`
+	Query         string         `yaml:"query,omitempty" json:"query,omitempty"`
+	TopK          int            `yaml:"top_k,omitempty" json:"topK,omitempty"`
+	Topics        []string       `yaml:"topics,omitempty" json:"topics,omitempty"`
+	Mode          string         `yaml:"mode,omitempty" json:"mode,omitempty"`
+	Rerank        string         `yaml:"rerank,omitempty" json:"rerank,omitempty"`
+	Rewrite       string         `yaml:"rewrite,omitempty" json:"rewrite,omitempty"`
+	ContextWindow int            `yaml:"context_window,omitempty" json:"contextWindow,omitempty"`
+	Prompt        string         `yaml:"prompt,omitempty" json:"prompt,omitempty"`
+	PromptVersion string         `yaml:"prompt_version,omitempty" json:"promptVersion,omitempty"`
+	Vars          map[string]any `yaml:"vars,omitempty" json:"vars,omitempty"`
+	JSON          bool           `yaml:"json,omitempty" json:"json,omitempty"`
+	Agent         string         `yaml:"agent,omitempty" json:"agent,omitempty"`
+	Question      string         `yaml:"question,omitempty" json:"question,omitempty"`
+	If            string         `yaml:"if,omitempty" json:"if,omitempty"`
+	Then          string         `yaml:"then,omitempty" json:"then,omitempty"`
+	Else          string         `yaml:"else,omitempty" json:"else,omitempty"`
+	Message       string         `yaml:"message,omitempty" json:"message,omitempty"`
 	// notify 节点：发到哪个通知渠道（渠道 ID）、标题；正文用 message
 	Channel string `yaml:"channel,omitempty" json:"channel,omitempty"`
 	Title   string `yaml:"title,omitempty" json:"title,omitempty"`
@@ -203,6 +213,11 @@ type Engine struct {
 	verCol  *store.Collection
 	hookCol *store.Collection
 	hooks   map[string]hookRecord
+
+	bgCtx    context.Context
+	bgCancel context.CancelFunc
+	bgWG     sync.WaitGroup
+	closed   atomic.Bool
 }
 
 // keepRuns 是内存里保留的运行记录数；更早的记录仍在持久化层，可以按需清理。
@@ -306,6 +321,15 @@ func validateStep(s Step) error {
 		if s.Query == "" {
 			return bad("缺少 query")
 		}
+		if s.Mode != "" && s.Mode != "hybrid" && s.Mode != "vector" && s.Mode != "keyword" {
+			return bad(fmt.Sprintf("的检索方式 %q 不支持", s.Mode))
+		}
+		if s.Rewrite != "" && s.Rewrite != rag.RewriteNone && s.Rewrite != rag.RewriteRules && s.Rewrite != rag.RewriteLLM {
+			return bad(fmt.Sprintf("的查询改写方式 %q 不支持", s.Rewrite))
+		}
+		if s.ContextWindow < 0 || s.ContextWindow > 2 {
+			return bad("的上下文窗口要在 0 到 2 之间")
+		}
 	case "llm":
 		if s.Prompt == "" {
 			return bad("缺少 prompt")
@@ -381,7 +405,8 @@ func validateStep(s Step) error {
 
 // NewEngine 创建引擎；col 非空时持久化运行记录，启动时加载最近的记录。
 func NewEngine(defs map[string]Definition, col *store.Collection) (*Engine, error) {
-	e := &Engine{Defs: map[string]Definition{}, builtin: map[string]Definition{}, MaxSteps: 50, runs: map[string]*Run{}, col: col, HTTP: newHTTPClient()}
+	bgCtx, bgCancel := context.WithCancel(context.Background())
+	e := &Engine{Defs: map[string]Definition{}, builtin: map[string]Definition{}, MaxSteps: 50, runs: map[string]*Run{}, col: col, HTTP: newHTTPClient(), bgCtx: bgCtx, bgCancel: bgCancel}
 	for id, d := range defs {
 		d.Builtin = true
 		e.Defs[id], e.builtin[id] = d, d
@@ -523,8 +548,18 @@ const AsyncTimeout = 15 * time.Minute
 
 // background 在后台继续执行 run：脱离请求的取消信号，但保留上下文里的值（操作人、工作空间等）。
 func (e *Engine) background(ctx context.Context, d Definition, run *Run, fn func(ctx context.Context)) {
-	bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), AsyncTimeout)
+	base := context.WithoutCancel(ctx)
+	bg, cancel := context.WithTimeout(base, AsyncTimeout)
+	var stopWatch func() bool
+	if e.bgCtx != nil {
+		stopWatch = context.AfterFunc(e.bgCtx, cancel)
+	}
+	e.bgWG.Add(1)
 	go func() {
+		defer e.bgWG.Done()
+		if stopWatch != nil {
+			defer stopWatch()
+		}
 		defer cancel()
 		defer func() {
 			if p := recover(); p != nil {
@@ -793,7 +828,11 @@ func (e *Engine) runTool(ctx context.Context, d Definition, run *Run, step Step,
 		e.stepFailed(d, run, step, res, err)
 		return
 	}
-	e.stepDone(d, run, step, res, normalizeJSON(out))
+	norm := normalizeJSON(out)
+	if !run.Test {
+		e.TriggerByTool(withEventChain(ctx, d.ID), step.Tool, args, norm, "workflow:"+run.Workflow)
+	}
+	e.stepDone(d, run, step, res, norm)
 }
 
 func (e *Engine) runCondition(d Definition, run *Run, step Step) {
@@ -833,7 +872,14 @@ func (e *Engine) execSimple(ctx context.Context, run *Run, step Step) (in any, o
 		q := asString(e.resolve(step.Query, run))
 		res.Input = q
 		var hits []rag.Hit
-		hits, err = e.KB.Search(ctx, q, rag.SearchOptions{TopK: max(step.TopK, 3)})
+		hits, err = e.KB.Search(ctx, q, rag.SearchOptions{
+			TopK:          max(step.TopK, 3),
+			Topics:        step.Topics,
+			Mode:          step.Mode,
+			Rerank:        step.Rerank,
+			Rewrite:       step.Rewrite,
+			ContextWindow: step.ContextWindow,
+		})
 		out = normalizeJSON(map[string]any{"hits": hits, "text": hitsText(hits)})
 	case "llm":
 		vars := map[string]string{}
@@ -842,16 +888,32 @@ func (e *Engine) execSimple(ctx context.Context, run *Run, step Step) (in any, o
 		}
 		res.Input = vars
 		var system, user string
-		system, user, err = e.Prompts.Render(step.Prompt, "", vars)
+		system, user, err = e.Prompts.Render(step.Prompt, step.PromptVersion, vars)
 		if err == nil {
 			var resp llm.Response
-			resp, err = e.Model.Chat(ctx, llm.Request{Messages: []llm.Message{{Role: "system", Content: system}, {Role: "user", Content: user}}, JSON: step.JSON, Temperature: 0.2}, e.streamTo(run, step.ID))
+			req := llm.Request{Messages: []llm.Message{{Role: "system", Content: system}, {Role: "user", Content: user}}, JSON: step.JSON, Temperature: 0.2}
+			resp, err = e.Model.Chat(ctx, req, e.streamTo(run, step.ID))
 			if err == nil {
 				out = resp.Content
 				if step.JSON {
 					var obj map[string]any
 					if jerr := json.Unmarshal([]byte(extractJSON(resp.Content)), &obj); jerr != nil {
-						err = fmt.Errorf("模型没有返回合法 JSON: %s", truncate(resp.Content, 200))
+						// 1-shot 结构化自修复：把非法 JSON 交给模型修复一次，避免偶发格式问题中断流程
+						fixReq := llm.Request{
+							Messages: []llm.Message{
+								{Role: "system", Content: system},
+								{Role: "user", Content: user},
+								{Role: "assistant", Content: resp.Content},
+								{Role: "user", Content: fmt.Sprintf("上面的 JSON 解析失败（%v）。请仅输出修复后的合法 JSON 对象，不要包含 Markdown 代码块或任何说明文字。", jerr)},
+							},
+							JSON:        true,
+							Temperature: 0,
+						}
+						if fixResp, ferr := e.Model.Chat(ctx, fixReq, nil); ferr == nil && json.Unmarshal([]byte(extractJSON(fixResp.Content)), &obj) == nil {
+							out = obj
+						} else {
+							err = fmt.Errorf("模型没有返回合法 JSON: %s", truncate(resp.Content, 200))
+						}
 					} else {
 						out = obj
 					}

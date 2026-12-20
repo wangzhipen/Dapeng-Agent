@@ -12,6 +12,7 @@ import {
   type FwRetriever,
   type Profile,
   type RetrievalResult,
+  type TriggeredWorkflow,
 } from '../api'
 import { useSession } from '../session'
 import Markdown, { plainText } from '../Markdown'
@@ -166,6 +167,7 @@ interface LcStep {
   result?: unknown
   error?: string
   rejected?: boolean
+  triggeredWorkflows?: TriggeredWorkflow[]
 }
 interface LcPending {
   tool: string
@@ -241,10 +243,12 @@ function AgentTab({ canConfirm }: { canConfirm: boolean }) {
           break
         case 'tool_result':
           cur.steps = cur.steps.map((s) =>
-            s.id === e.data.id ? { ...s, result: e.data.result, error: e.data.error, rejected: e.data.rejected } : s,
+            s.id === e.data.id
+              ? { ...s, result: e.data.result, error: e.data.error, rejected: e.data.rejected, triggeredWorkflows: e.data.triggeredWorkflows ?? s.triggeredWorkflows }
+              : s,
           )
           if (!cur.steps.some((s) => s.id === e.data.id)) {
-            cur.steps = [...cur.steps, { id: e.data.id, tool: e.data.tool, result: e.data.result, error: e.data.error, rejected: e.data.rejected }]
+            cur.steps = [...cur.steps, { id: e.data.id, tool: e.data.tool, result: e.data.result, error: e.data.error, rejected: e.data.rejected, triggeredWorkflows: e.data.triggeredWorkflows }]
           }
           break
         case 'citations':
@@ -440,6 +444,17 @@ function AgentTab({ canConfirm }: { canConfirm: boolean }) {
                 <button onClick={() => confirmWrite(latest, false)} disabled={busy || !canConfirm}>拒绝</button>
                 <button className="primary" onClick={() => confirmWrite(latest, true)} disabled={busy || !canConfirm}>确认执行</button>
               </div>
+            </div>
+          )}
+          {latest.steps.flatMap((s) => s.triggeredWorkflows ?? []).length > 0 && (
+            <div className="notice small" style={{ marginTop: 8 }}>
+              已自动联动工作流：
+              {latest.steps.flatMap((s) => s.triggeredWorkflows ?? []).map((w) => (
+                <span key={w.runId} style={{ marginRight: 8 }}>
+                  <b>{w.workflowName || w.workflow}</b>（<code>{w.runId}</code>）
+                </span>
+              ))}
+              <a href="#/workflows">前往工作流查看进度与审批 →</a>
             </div>
           )}
           {latest.unverified && latest.unverified.length > 0 && (

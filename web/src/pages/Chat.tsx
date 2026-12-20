@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, atLeast, stream, type AgentEvent, type Conversation, type Hit, type Profile, type PromptTemplate, type ToolInfo } from '../api'
+import { api, atLeast, stream, type AgentEvent, type Conversation, type Hit, type Profile, type PromptTemplate, type ToolInfo, type TriggeredWorkflow } from '../api'
 import { ConversationList } from './chat/Conversations'
 import { useSession } from '../session'
 import Markdown from '../Markdown'
@@ -13,6 +13,7 @@ interface ToolStep {
   error?: string
   rejected?: boolean
   risk?: string
+  triggeredWorkflows?: TriggeredWorkflow[]
 }
 interface Pending {
   tool: string
@@ -166,9 +167,13 @@ export default function ChatPage() {
           break
         case 'tool_result':
           m.tools = (m.tools ?? []).map((t) =>
-            t.id === e.data.id ? { ...t, result: e.data.result, error: e.data.error, rejected: e.data.rejected } : t,
+            t.id === e.data.id
+              ? { ...t, result: e.data.result, error: e.data.error, rejected: e.data.rejected, triggeredWorkflows: e.data.triggeredWorkflows ?? t.triggeredWorkflows }
+              : t,
           )
-          if (!m.tools.some((t) => t.id === e.data.id)) m.tools.push({ id: e.data.id, tool: e.data.tool, rejected: e.data.rejected })
+          if (!m.tools.some((t) => t.id === e.data.id)) {
+            m.tools.push({ id: e.data.id, tool: e.data.tool, rejected: e.data.rejected, triggeredWorkflows: e.data.triggeredWorkflows })
+          }
           break
         case 'confirm':
           m.pending = e.data as Pending
@@ -340,6 +345,17 @@ export default function ChatPage() {
                       {t.error && <pre className="error">{t.error}</pre>}
                     </details>
                   ))}
+                  {m.tools.flatMap((t) => t.triggeredWorkflows ?? []).length > 0 && (
+                    <div className="notice small" style={{ marginTop: 6 }}>
+                      已自动联动工作流：
+                      {m.tools.flatMap((t) => t.triggeredWorkflows ?? []).map((w) => (
+                        <span key={w.runId} style={{ marginRight: 8 }}>
+                          <b>{w.workflowName || w.workflow}</b>（<code>{w.runId}</code>）
+                        </span>
+                      ))}
+                      <a href="#/workflows">前往工作流查看进度与审批 →</a>
+                    </div>
+                  )}
                 </div>
               )}
               {m.role === 'user' && editing?.i === i ? (

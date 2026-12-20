@@ -25,6 +25,7 @@ steps:
     type: retrieve
     query: 待付款 自动取消 规则
     top_k: 2
+    topics: [product, finance]
 
   - id: draft
     name: 起草提醒

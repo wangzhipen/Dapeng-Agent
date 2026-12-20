@@ -436,6 +436,12 @@ export interface WorkflowInput {
   required: boolean
   default?: string
 }
+export interface TriggeredWorkflow {
+  runId: string
+  workflow: string
+  workflowName: string
+  status: string
+}
 export interface WorkflowStep {
   id: string
   name?: string
@@ -445,7 +451,13 @@ export interface WorkflowStep {
   autoApprove?: boolean
   query?: string
   topK?: number
+  topics?: string[]
+  mode?: string
+  rerank?: string
+  rewrite?: string
+  contextWindow?: number
   prompt?: string
+  promptVersion?: string
   vars?: Record<string, unknown>
   json?: boolean
   agent?: string
@@ -480,6 +492,8 @@ export interface WorkflowDef {
   output?: string
   schedule?: string
   scheduleInputs?: Record<string, string>
+  onTool?: string
+  onToolInputs?: Record<string, string>
   category?: string
   version?: number
   updatedAt?: string

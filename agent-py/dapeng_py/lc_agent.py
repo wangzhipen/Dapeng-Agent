@@ -956,14 +956,25 @@ def confirm(
         if approve:
             run.tools_used.append(tool_name)
             try:
-                result = backend.confirm_execute_tool(tool_name, args)
-                out_str = json.dumps(result, ensure_ascii=False, default=str)
-                run.steps.append({
+                detail = backend.confirm_execute_tool_detail(tool_name, args)
+                result = detail.get("result")
+                triggered = detail.get("triggeredWorkflows") or []
+                llm_payload = result
+                if triggered and isinstance(result, dict):
+                    llm_payload = {**result, "_triggeredWorkflows": triggered}
+                out_str = json.dumps(llm_payload, ensure_ascii=False, default=str)
+                step_rec: dict[str, Any] = {
                     "type": "tool_call", "id": call_id, "tool": tool_name,
                     "args": args, "risk": pending.get("risk", "write"), "approved": True, "result": out_str[:2000],
-                })
+                }
+                if triggered:
+                    step_rec["triggeredWorkflows"] = triggered
+                run.steps.append(step_rec)
                 if emit:
-                    emit({"type": "tool_result", "runId": run_id, "data": {"id": call_id, "tool": tool_name, "result": result}})
+                    ev_data: dict[str, Any] = {"id": call_id, "tool": tool_name, "result": result}
+                    if triggered:
+                        ev_data["triggeredWorkflows"] = triggered
+                    emit({"type": "tool_result", "runId": run_id, "data": ev_data})
             except BackendError as exc:
                 out_str = json.dumps({"error": exc.message}, ensure_ascii=False)
                 run.steps.append({

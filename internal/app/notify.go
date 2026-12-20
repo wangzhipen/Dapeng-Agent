@@ -30,6 +30,16 @@ func triggerText(t string) string {
 		return "定时"
 	case t == "webhook" || strings.HasPrefix(t, "webhook"):
 		return "Webhook"
+	case strings.HasPrefix(t, "event:"):
+		rest := strings.TrimPrefix(t, "event:")
+		if i := strings.IndexByte(rest, ':'); i > 0 {
+			rest = rest[:i]
+		}
+		return "工具联动（" + rest + "）"
+	case strings.HasPrefix(t, "agent:"):
+		return "智能体触发（" + strings.TrimPrefix(t, "agent:") + "）"
+	case t == "agent":
+		return "智能体触发"
 	case strings.HasPrefix(t, "manual:"):
 		return "手动（" + strings.TrimPrefix(t, "manual:") + "）"
 	case t == "manual":

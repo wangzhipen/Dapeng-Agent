@@ -144,10 +144,12 @@ def test_langchain_stream_and_hitl_write_confirm(settings, fake_go):
     assert run_id and confirm_data["tool"] == "biz_ticket_create"
     assert len(confirm_data.get("similar", [])) == 1
 
-    # 批准执行：应通过 Go 的 confirm-execute 审计接口执行并续跑完成
+    # 批准执行：应通过 Go 的 confirm-execute 审计接口执行并续跑完成，同时透传联动工作流事件
     r2 = c.post("/v1/agent/confirm", json={"runId": run_id, "approve": True}, headers=AUTH)
     assert r2.status_code == 200, r2.text
     evs2 = _parse_sse(r2.text)
+    tr_ev = next((e for e in evs2 if e[0] == "tool_result"), None)
+    assert tr_ev is not None and tr_ev[2]["triggeredWorkflows"][0]["workflow"] == "ticket-triage"
     done_ev = next((e for e in evs2 if e[0] == "done"), None)
     assert done_ev is not None, evs2
     assert "T-9999" in done_ev[2]["answer"] and "biz_ticket_create" in done_ev[2]["tools"]

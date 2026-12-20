@@ -28,6 +28,7 @@ steps:
     type: retrieve
     query: 磁盘使用率告警 主机离线 处理步骤
     top_k: 3
+    topics: [ops]
 
   - id: report
     name: 生成日报

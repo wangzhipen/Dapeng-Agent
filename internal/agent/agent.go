@@ -134,6 +134,8 @@ type Agent struct {
 
 	// Pending 保存等待确认的运行，服务重启后用户仍然可以确认或拒绝。为空时只放在内存里。
 	Pending *store.Collection
+	// OnToolDone 在工具成功执行后调用，用于触发事件联动（如创建工单后自动触发工单分派工作流）。
+	OnToolDone func(ctx context.Context, toolName string, args map[string]any, result any, source string) []map[string]any
 
 	mu      sync.Mutex
 	waiting map[string]*Run
@@ -490,12 +492,31 @@ func (a *Agent) execute(ctx context.Context, run *Run, tool *tools.Tool, call ll
 			emit(Event{Type: "citations", RunID: run.ID, Data: run.Citations})
 		}
 	}
-	b, _ := json.Marshal(out)
+	var triggered []map[string]any
+	if a.OnToolDone != nil {
+		triggered = a.OnToolDone(ctx, call.Name, args, out, "agent:"+run.Agent)
+	}
+	toolOut := out
+	if len(triggered) > 0 {
+		// 仅在不破坏原始结构的情况下把联动触发的工作流信息附给模型，方便模型明确告知用户
+		if b0, merr := json.Marshal(out); merr == nil {
+			var obj map[string]any
+			if json.Unmarshal(b0, &obj) == nil && obj != nil {
+				obj["_triggeredWorkflows"] = triggered
+				toolOut = obj
+			}
+		}
+	}
+	b, _ := json.Marshal(toolOut)
 	content := truncate(string(b), a.MaxToolResult)
 	step.Output = truncate(content, 800)
 	run.Trace.Steps = append(run.Trace.Steps, step)
 	run.Messages = append(run.Messages, llm.Message{Role: "tool", ToolCallID: call.ID, Name: call.Name, Content: content})
-	emit(Event{Type: "tool_result", RunID: run.ID, Data: map[string]any{"id": call.ID, "tool": call.Name, "result": out}})
+	evData := map[string]any{"id": call.ID, "tool": call.Name, "result": out}
+	if len(triggered) > 0 {
+		evData["triggeredWorkflows"] = triggered
+	}
+	emit(Event{Type: "tool_result", RunID: run.ID, Data: evData})
 }
 
 func (a *Agent) finish(run *Run, status string, err error, emit func(Event)) error {

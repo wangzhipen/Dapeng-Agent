@@ -122,7 +122,11 @@ func (s *Server) confirmExecuteTool(w http.ResponseWriter, r *http.Request, c *c
 		writeErr(w, 400, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"tool": name, "result": out, "durationMs": time.Since(start).Milliseconds()})
+	resp := map[string]any{"tool": name, "result": out, "durationMs": time.Since(start).Milliseconds()}
+	if triggered := c.RT.Workflows.TriggerByTool(c.toolCtx(r), name, args, out, "langchain"); len(triggered) > 0 {
+		resp["triggeredWorkflows"] = triggered
+	}
+	writeJSON(w, 200, resp)
 }
 
 // internalLLMConfig 仅供配置了 PY_SERVICE_TOKEN 的内网 agent-py 同步控制台热更新的模型配置。

@@ -116,12 +116,16 @@ class Backend:
 
     def confirm_execute_tool(self, name: str, args: dict[str, Any]) -> Any:
         """经人工明确确认后通过 Go 审计接口执行写操作（要求调用者至少为 member 角色）。"""
+        return self.confirm_execute_tool_detail(name, args).get("result")
+
+    def confirm_execute_tool_detail(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        """执行写操作并返回完整响应（含 result 与事件联动自动触发的 triggeredWorkflows）。"""
         return self._do(
             "POST",
             f"/api/tools/{name}/confirm-execute",
             {"args": args},
             extra_headers={"X-Dapeng-Confirm": "approved"},
-        ).get("result")
+        )
 
     # 内部模型同步（仅配置了 PY_SERVICE_TOKEN 时可用）
     def llm_config(self) -> dict[str, Any] | None:

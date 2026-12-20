@@ -21,11 +21,14 @@ function StepFields({ s, set, refs, readOnly, tools, agents }: { s: WorkflowStep
     case 'llm':
       return (
         <>
-          <Field label="提示词" hint="写清楚要大模型做什么，可以插入前面步骤的结果">
+          <Field label="提示词" hint="可填提示词管理里的模板 ID（如 ticket-classify），或直接写自然语言指令">
             <TextRef multiline rows={7} value={s.prompt ?? ''} onChange={(v) => set({ prompt: v })} refs={refs} readOnly={ro} label="提示词" placeholder="例如：根据 {{steps.fetch.body}} 写一段 100 字以内的总结" />
           </Field>
+          <Field label="提示词版本（可选）" hint="引用提示词模板时生效；留空默认使用当前激活版本">
+            <input value={s.promptVersion ?? ''} placeholder="留空表示跟随当前激活版本，如 v2" readOnly={ro} onChange={(e) => set({ promptVersion: e.target.value.trim() || undefined })} />
+          </Field>
           <label className="check">
-            <input type="checkbox" checked={!!s.json} disabled={ro} onChange={(e) => set({ json: e.target.checked })} /> 把回答解析成 JSON（后面的步骤可以按字段引用）
+            <input type="checkbox" checked={!!s.json} disabled={ro} onChange={(e) => set({ json: e.target.checked })} /> 把回答解析成 JSON（后面的步骤可以按字段引用，解析失败自动自修复一次）
           </label>
         </>
       )
@@ -35,8 +38,36 @@ function StepFields({ s, set, refs, readOnly, tools, agents }: { s: WorkflowStep
           <Field label="检索内容">
             <TextRef value={s.query ?? ''} onChange={(v) => set({ query: v })} refs={refs} readOnly={ro} label="检索内容" placeholder="例如：{{inputs.question}}" />
           </Field>
-          <Field label="返回条数">
-            <input type="number" min={1} max={20} value={s.topK ?? 4} readOnly={ro} onChange={(e) => set({ topK: Number(e.target.value) || undefined })} />
+          <div className="wf-row">
+            <Field label="返回条数">
+              <input type="number" min={1} max={20} value={s.topK ?? 4} readOnly={ro} onChange={(e) => set({ topK: Number(e.target.value) || undefined })} />
+            </Field>
+            <Field label="上下文窗口">
+              <select value={s.contextWindow ?? 0} disabled={ro} onChange={(e) => set({ contextWindow: Number(e.target.value) || undefined })}>
+                <option value={0}>跟随知识库默认</option>
+                <option value={1}>前后各 1 块</option>
+                <option value={2}>前后各 2 块</option>
+              </select>
+            </Field>
+          </div>
+          <Field label="限定知识分类（可选）" hint="逗号分隔，例如 ops 或 product, finance；留空检索整个知识库">
+            <input
+              value={(s.topics ?? []).join(', ')}
+              placeholder="例如：ops, finance"
+              readOnly={ro}
+              onChange={(e) => {
+                const xs = e.target.value.split(/[,，]/).map((x) => x.trim()).filter(Boolean)
+                set({ topics: xs.length ? xs : undefined })
+              }}
+            />
+          </Field>
+          <Field label="查询改写">
+            <select value={s.rewrite ?? ''} disabled={ro} onChange={(e) => set({ rewrite: e.target.value || undefined })}>
+              <option value="">跟随知识库默认</option>
+              <option value="none">不改写</option>
+              <option value="rules">规则扩展（口语同义词）</option>
+              <option value="llm">模型改写</option>
+            </select>
           </Field>
         </>
       )
@@ -327,8 +358,8 @@ function DebugBox({ def, step }: { def: WorkflowDef; step: WorkflowStep }) {
   )
 }
 
-/** 没选中节点时：流程的基本信息、输入参数、最终结果。 */
-export function FlowInspector({ def, readOnly, onChange }: { def: WorkflowDef; readOnly: boolean; onChange: (d: WorkflowDef) => void }) {
+/** 没选中节点时：流程的基本信息、事件联动触发、输入参数、最终结果。 */
+export function FlowInspector({ def, readOnly, tools = [], onChange }: { def: WorkflowDef; readOnly: boolean; tools?: ToolInfo[]; onChange: (d: WorkflowDef) => void }) {
   const set = (p: Partial<WorkflowDef>) => onChange({ ...def, ...p })
   const inputs = def.inputs ?? []
   const setInput = (i: number, p: Partial<WorkflowInput>) => set({ inputs: inputs.map((x, j) => (j === i ? { ...x, ...p } : x)) })
@@ -350,6 +381,27 @@ export function FlowInspector({ def, readOnly, onChange }: { def: WorkflowDef; r
       <Field label="分类">
         <input value={def.category ?? ''} placeholder="例如：客服、运维、销售" readOnly={readOnly} onChange={(e) => set({ category: e.target.value })} />
       </Field>
+      <Field label="工具事件联动（可选）" hint="选定工具成功执行后自动触发本流程（例如 biz_ticket_create 创建工单后自动分派），实现智能体→工作流业务闭环">
+        <select
+          value={def.onTool ?? ''}
+          disabled={readOnly}
+          onChange={(e) => {
+            const v = e.target.value || undefined
+            set({ onTool: v, onToolInputs: v ? (def.onToolInputs ?? {}) : undefined })
+          }}
+        >
+          <option value="">不自动联动</option>
+          {tools.map((t) => (
+            <option key={t.name} value={t.name}>{t.name}{t.description ? ` · ${t.description.slice(0, 24)}` : ''}</option>
+          ))}
+          {def.onTool && !tools.some((t) => t.name === def.onTool) && <option value={def.onTool}>{def.onTool}</option>}
+        </select>
+      </Field>
+      {def.onTool && (
+        <Field label="联动入参映射" hint="把工具返回值映射到工作流输入，支持 {{tool.result.id}}、{{tool.args.title}}">
+          <KVEditor value={def.onToolInputs ?? {}} onChange={(v) => set({ onToolInputs: v })} keyHint="工作流输入名" valueHint="{{tool.result.id}}" readOnly={readOnly} />
+        </Field>
+      )}
       <div className="wf-field">
         <span className="wf-field-label">输入参数</span>
         {inputs.length === 0 && <small className="muted">运行时不需要填写任何内容</small>}

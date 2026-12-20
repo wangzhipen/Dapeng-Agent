@@ -688,7 +688,7 @@ function Editor({
                 }}
               />
             ) : (
-              <FlowInspector def={draft} readOnly={readOnly} onChange={(d) => edit(d)} />
+              <FlowInspector def={draft} readOnly={readOnly} tools={tools} onChange={(d) => edit(d)} />
             )}
           </aside>
         </div>
