@@ -152,19 +152,21 @@ export function RetrievalRun({ sets, cfg, canRun }: { sets: EvalSet[]; cfg: KBCo
         </label>
         <Note value={note} onChange={setNote} />
       </div>
-      <table className="compare" style={{ marginTop: 8 }}>
-        <thead><tr><th>召回 \ 重排</th>{reranks.map((r) => <th key={r}>{RERANK_NAME[r] ?? r}</th>)}</tr></thead>
-        <tbody>
-          {MODES.map((m) => (
-            <tr key={m}>
-              <td>{MODE_NAME[m]}</td>
-              {reranks.map((r) => (
-                <td key={r}><input type="checkbox" checked={picked.includes(`${m}/${r}`)} onChange={() => toggle(`${m}/${r}`)} /></td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="table-wrap">
+        <table className="compare">
+          <thead><tr><th>召回 \ 重排</th>{reranks.map((r) => <th key={r}>{RERANK_NAME[r] ?? r}</th>)}</tr></thead>
+          <tbody>
+            {MODES.map((m) => (
+              <tr key={m}>
+                <td className="nowrap">{MODE_NAME[m]}</td>
+                {reranks.map((r) => (
+                  <td key={r}><input type="checkbox" checked={picked.includes(`${m}/${r}`)} onChange={() => toggle(`${m}/${r}`)} /></td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       <div className="row end">
         {picked.length > 8 && <span className="error small">一次最多 8 种组合</span>}
         <button className="primary" onClick={run} disabled={busy || !canRun || picked.length === 0 || picked.length > 8}>{busy ? '评测中…' : '开始评测'}</button>

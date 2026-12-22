@@ -21,20 +21,22 @@ export function PromptTable({ sums }: { sums: EvalSummary[] }) {
   const keys = Array.from(new Set(sums.flatMap((s) => Object.keys(s.metrics ?? {}))))
   const top = bestOf(sums.map((s) => s.avgScore))
   return (
-    <table className="compare">
-      <thead>
-        <tr><th>指标</th>{sums.map((s) => <th key={s.promptVersion}>{s.promptVersion}{s.avgScore === top && sums.length > 1 ? ' ★' : ''}</th>)}</tr>
-      </thead>
-      <tbody>
-        <tr><td>通过率</td>{sums.map((s) => <td key={s.promptVersion}><b>{pct(s.passRate)}</b></td>)}</tr>
-        <tr><td>平均得分</td>{sums.map((s) => <td key={s.promptVersion}>{s.avgScore.toFixed(3)}</td>)}</tr>
-        {keys.map((k) => (
-          <tr key={k}><td>{CHECK[k] ?? k}</td>{sums.map((s) => <td key={s.promptVersion}>{s.metrics[k] === undefined ? '-' : pct(s.metrics[k])}</td>)}</tr>
-        ))}
-        <tr><td>平均延迟</td>{sums.map((s) => <td key={s.promptVersion}>{Math.round(s.avgLatencyMs)} ms</td>)}</tr>
-        <tr><td>平均 token</td>{sums.map((s) => <td key={s.promptVersion}>{Math.round(s.avgTokens)}</td>)}</tr>
-      </tbody>
-    </table>
+    <div className="table-wrap">
+      <table className="compare">
+        <thead>
+          <tr><th>指标</th>{sums.map((s) => <th key={s.promptVersion}>{s.promptVersion}{s.avgScore === top && sums.length > 1 ? ' ★' : ''}</th>)}</tr>
+        </thead>
+        <tbody>
+          <tr><td>通过率</td>{sums.map((s) => <td key={s.promptVersion}><b>{pct(s.passRate)}</b></td>)}</tr>
+          <tr><td>平均得分</td>{sums.map((s) => <td key={s.promptVersion}>{s.avgScore.toFixed(3)}</td>)}</tr>
+          {keys.map((k) => (
+            <tr key={k}><td>{CHECK[k] ?? k}</td>{sums.map((s) => <td key={s.promptVersion}>{s.metrics[k] === undefined ? '-' : pct(s.metrics[k])}</td>)}</tr>
+          ))}
+          <tr><td>平均延迟</td>{sums.map((s) => <td key={s.promptVersion}>{Math.round(s.avgLatencyMs)} ms</td>)}</tr>
+          <tr><td>平均 token</td>{sums.map((s) => <td key={s.promptVersion}>{Math.round(s.avgTokens)}</td>)}</tr>
+        </tbody>
+      </table>
+    </div>
   )
 }
 
@@ -66,24 +68,26 @@ export function PromptChanges({ sums }: { sums: EvalSummary[] }) {
       {rows.length === 0 ? (
         <p className="muted small">两个版本在每条用例上的结论都一样。</p>
       ) : (
-        <table>
-          <thead><tr><th>变化</th><th>用例</th><th>问题</th><th>得分</th><th>没过的检查项</th></tr></thead>
-          <tbody>
-            {rows.map((r) => {
-              const better = r.to.score > r.from.score
-              const failed = Object.entries(r.to.checks).filter(([, v]) => v < 1).map(([k]) => CHECK[k] ?? k)
-              return (
-                <tr key={r.id} className={better ? '' : 'fail'}>
-                  <td className={`delta ${better ? 'up' : 'down'}`}>{better ? '变好' : '变差'}</td>
-                  <td><code>{r.id}</code></td>
-                  <td>{r.question}</td>
-                  <td>{r.from.score.toFixed(2)} → <b>{r.to.score.toFixed(2)}</b></td>
-                  <td className="small">{failed.join('、') || '-'}</td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
+        <div className="table-wrap">
+          <table>
+            <thead><tr><th>变化</th><th>用例</th><th>问题</th><th>得分</th><th>没过的检查项</th></tr></thead>
+            <tbody>
+              {rows.map((r) => {
+                const better = r.to.score > r.from.score
+                const failed = Object.entries(r.to.checks).filter(([, v]) => v < 1).map(([k]) => CHECK[k] ?? k)
+                return (
+                  <tr key={r.id} className={better ? '' : 'fail'}>
+                    <td className={`delta nowrap ${better ? 'up' : 'down'}`}>{better ? '变好' : '变差'}</td>
+                    <td className="nowrap"><code>{r.id}</code></td>
+                    <td>{r.question}</td>
+                    <td className="nowrap">{r.from.score.toFixed(2)} → <b>{r.to.score.toFixed(2)}</b></td>
+                    <td className="small">{failed.join('、') || '-'}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
       )}
     </>
   )
@@ -91,29 +95,31 @@ export function PromptChanges({ sums }: { sums: EvalSummary[] }) {
 
 export function CaseTable({ results }: { results: CaseResult[] }) {
   return (
-    <table>
-      <thead><tr><th></th><th>用例</th><th>问题</th><th>检查项</th><th>回答</th></tr></thead>
-      <tbody>
-        {results.map((r) => (
-          <tr key={r.id} className={r.pass ? '' : 'fail'}>
-            <td>{r.pass ? '✓' : '✗'}</td>
-            <td><code>{r.id}</code></td>
-            <td>{r.question}</td>
-            <td>
-              {Object.entries(r.checks).map(([k, v]) => (
-                <span key={k} className={`chip ${v >= 1 ? 'ok' : v > 0 ? 'mid' : 'bad'}`}>{CHECK[k] ?? k} {Math.round(v * 100)}</span>
-              ))}
-              {r.error && <div className="error small">{r.error}</div>}
-              {r.verdict?.reason && <div className="muted small">评审：{r.verdict.reason}</div>}
-              {r.verdict?.issues?.map((s) => <div key={s} className="error small">无依据：{s}</div>)}
-              {r.verdict?.error && <div className="muted small">评审失败：{r.verdict.error}</div>}
-              {r.unverified?.length ? <div className="muted small">资料里找不到的数字：{r.unverified.join('、')}</div> : null}
-            </td>
-            <td className="clip"><div>{plainText(r.answer)}</div></td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <div className="table-wrap">
+      <table>
+        <thead><tr><th></th><th>用例</th><th>问题</th><th>检查项</th><th>回答</th></tr></thead>
+        <tbody>
+          {results.map((r) => (
+            <tr key={r.id} className={r.pass ? '' : 'fail'}>
+              <td className="nowrap">{r.pass ? '✓' : '✗'}</td>
+              <td className="nowrap"><code>{r.id}</code></td>
+              <td>{r.question}</td>
+              <td>
+                {Object.entries(r.checks).map(([k, v]) => (
+                  <span key={k} className={`chip ${v >= 1 ? 'ok' : v > 0 ? 'mid' : 'bad'}`}>{CHECK[k] ?? k} {Math.round(v * 100)}</span>
+                ))}
+                {r.error && <div className="error small">{r.error}</div>}
+                {r.verdict?.reason && <div className="muted small">评审：{r.verdict.reason}</div>}
+                {r.verdict?.issues?.map((s) => <div key={s} className="error small">无依据：{s}</div>)}
+                {r.verdict?.error && <div className="muted small">评审失败：{r.verdict.error}</div>}
+                {r.unverified?.length ? <div className="muted small">资料里找不到的数字：{r.unverified.join('、')}</div> : null}
+              </td>
+              <td className="clip"><div>{plainText(r.answer)}</div></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   )
 }
 
@@ -123,39 +129,41 @@ export function RetrievalTable({ rows, chunking, selected, onSelect }: { rows: (
   const top = bestOf(rows.filter((r) => !r.error).map((r) => r.mrr))
   const evidence = rows.some((r) => r.evidenceCases > 0)
   return (
-    <table>
-      <thead>
-        <tr>
-          <th>{chunking ? '切分配置' : '检索方式'}</th>
-          {chunking && <><th>块数</th><th>平均字数</th></>}
-          <th>Recall@{rows[0].k}</th><th>Hit@1</th><th>MRR</th>
-          {evidence && <th>原文召回</th>}
-          <th>平均耗时</th>
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((r, i) => {
-          const c = r as ChunkingResult
-          return (
-            <tr key={r.label} className={`${selected === i ? 'selected' : ''} ${r.mrr === top && rows.length > 1 && !r.error ? 'best' : ''}`} onClick={() => onSelect?.(i)} style={{ cursor: onSelect ? 'pointer' : 'default' }}>
-              <td>{chunking ? chunkLabel(c.chunk) : r.label}{r.mrr === top && rows.length > 1 && !r.error ? ' ★' : ''}</td>
-              {chunking && <><td>{c.chunks}</td><td>{Math.round(c.avgRunes)}</td></>}
-              {r.error ? (
-                <td colSpan={evidence ? 5 : 4} className="error small">{r.error}</td>
-              ) : (
-                <>
-                  <td>{pct(r.recallAtK)}</td>
-                  <td>{pct(r.hitAt1)}</td>
-                  <td>{r.mrr.toFixed(3)}</td>
-                  {evidence && <td>{r.evidenceCases ? pct(r.evidenceRecall) : '-'}</td>}
-                  <td>{r.avgLatencyMs.toFixed(1)} ms</td>
-                </>
-              )}
-            </tr>
-          )
-        })}
-      </tbody>
-    </table>
+    <div className="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>{chunking ? '切分配置' : '检索方式'}</th>
+            {chunking && <><th>块数</th><th>平均字数</th></>}
+            <th>Recall@{rows[0].k}</th><th>Hit@1</th><th>MRR</th>
+            {evidence && <th>原文召回</th>}
+            <th>平均耗时</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r, i) => {
+            const c = r as ChunkingResult
+            return (
+              <tr key={r.label} className={`${selected === i ? 'selected' : ''} ${r.mrr === top && rows.length > 1 && !r.error ? 'best' : ''}`} onClick={() => onSelect?.(i)} style={{ cursor: onSelect ? 'pointer' : 'default' }}>
+                <td className="nowrap">{chunking ? chunkLabel(c.chunk) : r.label}{r.mrr === top && rows.length > 1 && !r.error ? ' ★' : ''}</td>
+                {chunking && <><td className="nowrap">{c.chunks}</td><td className="nowrap">{Math.round(c.avgRunes)}</td></>}
+                {r.error ? (
+                  <td colSpan={evidence ? 5 : 4} className="error small">{r.error}</td>
+                ) : (
+                  <>
+                    <td className="nowrap">{pct(r.recallAtK)}</td>
+                    <td className="nowrap">{pct(r.hitAt1)}</td>
+                    <td className="nowrap">{r.mrr.toFixed(3)}</td>
+                    {evidence && <td className="nowrap">{r.evidenceCases ? pct(r.evidenceRecall) : '-'}</td>}
+                    <td className="nowrap">{r.avgLatencyMs.toFixed(1)} ms</td>
+                  </>
+                )}
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
   )
 }
 
@@ -172,20 +180,22 @@ export function MissTable({ r }: { r: RetrievalResult }) {
       {rows.length === 0 ? (
         <p className="muted small">每道题的期望文档都排在第一{r.evidenceCases > 0 ? '，期望原文也都召回了' : ''}。</p>
       ) : (
-        <table>
-          <thead><tr><th>名次</th><th>问题</th><th>期望文档</th>{r.evidenceCases > 0 && <th>原文</th>}<th>实际前 {r.k} 条</th></tr></thead>
-          <tbody>
-            {rows.map((c) => (
-              <tr key={c.id} className={c.rank === 0 ? 'fail' : ''}>
-                <td>{c.rank || '未召回'}</td>
-                <td>{c.question}</td>
-                <td className="small">{c.expected.join('、')}</td>
-                {r.evidenceCases > 0 && <td>{pct(c.evidence)}</td>}
-                <td className="small">{c.got.map((g, i) => <div key={i} className={c.expected.includes(g) ? '' : 'muted'}>{i + 1}. {g}</div>)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="table-wrap">
+          <table>
+            <thead><tr><th>名次</th><th>问题</th><th>期望文档</th>{r.evidenceCases > 0 && <th>原文</th>}<th>实际前 {r.k} 条</th></tr></thead>
+            <tbody>
+              {rows.map((c) => (
+                <tr key={c.id} className={c.rank === 0 ? 'fail' : ''}>
+                  <td className="nowrap">{c.rank || '未召回'}</td>
+                  <td>{c.question}</td>
+                  <td className="small">{c.expected.join('、')}</td>
+                  {r.evidenceCases > 0 && <td className="nowrap">{pct(c.evidence)}</td>}
+                  <td className="small">{c.got.map((g, i) => <div key={i} className={c.expected.includes(g) ? '' : 'muted'}>{i + 1}. {g}</div>)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </>
   )

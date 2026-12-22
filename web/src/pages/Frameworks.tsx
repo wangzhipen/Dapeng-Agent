@@ -143,19 +143,21 @@ function StatusCard({ s }: { s: FrameworksStatus }) {
 function Citations({ items }: { items: FwCitation[] }) {
   if (items.length === 0) return <p className="muted small">没有引用资料。</p>
   return (
-    <table>
-      <thead><tr><th>编号</th><th>来源</th><th>内容</th><th>分数</th></tr></thead>
-      <tbody>
-        {items.map((c) => (
-          <tr key={c.n}>
-            <td>[{c.n}]</td>
-            <td className="small">{c.title || c.source}<div className="muted">{c.source}{c.heading ? ` · ${c.heading}` : ''}</div></td>
-            <td className="clip small"><div>{plainText(c.text)}</div></td>
-            <td className="small">{typeof c.score === 'number' ? c.score.toFixed(3) : '-'}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <div className="table-wrap">
+      <table>
+        <thead><tr><th>编号</th><th>来源</th><th>内容</th><th>分数</th></tr></thead>
+        <tbody>
+          {items.map((c) => (
+            <tr key={c.n}>
+              <td className="nowrap">[{c.n}]</td>
+              <td className="small">{c.title || c.source}<div className="muted">{c.source}{c.heading ? ` · ${c.heading}` : ''}</div></td>
+              <td className="clip small"><div>{plainText(c.text)}</div></td>
+              <td className="small nowrap">{typeof c.score === 'number' ? c.score.toFixed(3) : '-'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   )
 }
 
@@ -785,14 +787,16 @@ function IndexTab({ canReindex }: { canReindex: boolean }) {
       {data && (
         <section className="card">
           <h3>文档（{data.documents.length}）</h3>
-          <table>
-            <thead><tr><th>文件</th><th>标题</th><th>节点数</th></tr></thead>
-            <tbody>
-              {data.documents.map((d) => (
-                <tr key={d.source}><td className="small">{d.source}</td><td>{d.title}</td><td>{d.nodes}</td></tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>文件</th><th>标题</th><th>节点数</th></tr></thead>
+              <tbody>
+                {data.documents.map((d) => (
+                  <tr key={d.source}><td className="small">{d.source}</td><td>{d.title}</td><td className="nowrap">{d.nodes}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
           {data.documents.length > 0 && (
             <p className="muted small">平均每篇 {(data.documents.reduce((a, d) => a + d.nodes, 0) / data.documents.length).toFixed(1)} 个节点。</p>
           )}

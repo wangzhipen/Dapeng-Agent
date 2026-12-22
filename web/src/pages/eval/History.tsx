@@ -63,24 +63,26 @@ export default function HistoryPanel({ canDelete }: { canDelete: boolean }) {
         </div>
         <p className="muted small">每次在控制台或命令行跑评测都会自动保存一条，最多保留最近 200 条。点一行查看当时的全部结果。</p>
         {err && <p className="error">{err}</p>}
-        <table>
-          <thead><tr><th>时间</th><th>类型</th><th>评测集</th><th>对比项</th><th>最好</th><th>说明</th><th>操作人</th><th></th></tr></thead>
-          <tbody>
-            {list.map((e) => (
-              <tr key={e.id} className={open?.id === e.id ? 'selected' : ''} onClick={() => show(e.id)} style={{ cursor: 'pointer' }}>
-                <td className="small">{fmtTime(e.createdAt)}</td>
-                <td>{KIND_NAME[e.kind] ?? e.kind}</td>
-                <td>{e.set}</td>
-                <td className="small">{e.labels.join(' / ')}</td>
-                <td className="small">{e.best ? <><b>{e.best}</b> <span className="muted">{e.metric} {e.bestValue.toFixed(3)}</span></> : '-'}</td>
-                <td className="small">{e.note}</td>
-                <td className="small">{e.actor}</td>
-                <td>{canDelete && <button className="link danger" onClick={(ev) => { ev.stopPropagation(); remove(e.id) }}>删除</button>}</td>
-              </tr>
-            ))}
-            {list.length === 0 && <tr><td colSpan={8} className="muted">还没有实验记录。去其它几个标签页跑一次评测。</td></tr>}
-          </tbody>
-        </table>
+        <div className="table-wrap">
+          <table>
+            <thead><tr><th>时间</th><th>类型</th><th>评测集</th><th>对比项</th><th>最好</th><th>说明</th><th>操作人</th><th></th></tr></thead>
+            <tbody>
+              {list.map((e) => (
+                <tr key={e.id} className={open?.id === e.id ? 'selected' : ''} onClick={() => show(e.id)} style={{ cursor: 'pointer' }}>
+                  <td className="small nowrap">{fmtTime(e.createdAt)}</td>
+                  <td className="nowrap">{KIND_NAME[e.kind] ?? e.kind}</td>
+                  <td className="nowrap">{e.set}</td>
+                  <td className="small">{e.labels.join(' / ')}</td>
+                  <td className="small nowrap">{e.best ? <><b>{e.best}</b> <span className="muted">{e.metric} {e.bestValue.toFixed(3)}</span></> : '-'}</td>
+                  <td className="small">{e.note}</td>
+                  <td className="small nowrap">{e.actor}</td>
+                  <td className="actions">{canDelete && <button className="link danger" onClick={(ev) => { ev.stopPropagation(); remove(e.id) }}>删除</button>}</td>
+                </tr>
+              ))}
+              {list.length === 0 && <tr><td colSpan={8} className="muted">还没有实验记录。去其它几个标签页跑一次评测。</td></tr>}
+            </tbody>
+          </table>
+        </div>
       </section>
 
       {open && (

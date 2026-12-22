@@ -390,54 +390,56 @@ export function ConnectorsPanel() {
           </div>
         </div>
         <p className="muted">连接器把业务系统的接口变成智能体可以调用的工具。只读接口自动执行；写操作（risk: write）执行前会请用户确认。修改后立即生效，不用重启。</p>
-        <table>
-          <thead>
-            <tr><th>名称</th><th>来源</th><th>地址</th><th>状态</th><th></th></tr>
-          </thead>
-          <tbody>
-            {data.connectors.map((c) => {
-              const chk = checks[c.name]
-              return (
-                <tr key={c.name}>
-                  <td>
-                    <strong>{c.name}</strong>
-                    <div><small className="muted">{c.description}</small></div>
-                  </td>
-                  <td><span className="chip">{sourceName[c.source]}</span></td>
-                  <td><small>{c.baseUrl}</small></td>
-                  <td>
-                    {c.loaded ? (
-                      <span className="chip ok" title={c.tools.join('、')}>已加载 {c.tools.length} 个接口</span>
-                    ) : c.disabled ? (
-                      <span className="chip">已停用</span>
-                    ) : (
-                      <span className="chip bad" title={c.reason}>未加载</span>
-                    )}
-                    {!c.loaded && !c.disabled && c.reason && <div><small className="muted">{c.reason}</small></div>}
-                    {chk === 'busy' && <div><small className="muted">测试中…</small></div>}
-                    {chk && chk !== 'busy' && (
-                      <div>
-                        <small className={chk.ok ? '' : 'error-text'}>
-                          {chk.ok ? `连接正常${chk.tool ? `（调用 ${chk.tool}，${chk.latencyMs} 毫秒）` : ''}：${chk.result}` : `连接失败：${chk.error}`}
-                        </small>
-                      </div>
-                    )}
-                  </td>
-                  <td className="actions">
-                    {c.loaded && <button className="link" onClick={() => test(c.name)}>测试</button>}
-                    <button className="link" onClick={() => toggle(c)}>{c.disabled ? '启用' : '停用'}</button>
-                    {c.source === 'ui' && (
-                      <>
-                        <button className="link" onClick={() => { setEditing(c.name); setSpec(c.spec ?? '') }}>编辑</button>
-                        <button className="link danger" onClick={() => remove(c)}>删除</button>
-                      </>
-                    )}
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr><th>名称</th><th>来源</th><th>地址</th><th>状态</th><th></th></tr>
+            </thead>
+            <tbody>
+              {data.connectors.map((c) => {
+                const chk = checks[c.name]
+                return (
+                  <tr key={c.name}>
+                    <td>
+                      <strong>{c.name}</strong>
+                      <div><small className="muted">{c.description}</small></div>
+                    </td>
+                    <td className="nowrap"><span className="chip">{sourceName[c.source]}</span></td>
+                    <td className="source-cell"><small title={c.baseUrl}>{c.baseUrl}</small></td>
+                    <td>
+                      {c.loaded ? (
+                        <span className="chip ok" title={c.tools.join('、')}>已加载 {c.tools.length} 个接口</span>
+                      ) : c.disabled ? (
+                        <span className="chip">已停用</span>
+                      ) : (
+                        <span className="chip bad" title={c.reason}>未加载</span>
+                      )}
+                      {!c.loaded && !c.disabled && c.reason && <div><small className="muted">{c.reason}</small></div>}
+                      {chk === 'busy' && <div><small className="muted">测试中…</small></div>}
+                      {chk && chk !== 'busy' && (
+                        <div>
+                          <small className={chk.ok ? '' : 'error-text'}>
+                            {chk.ok ? `连接正常${chk.tool ? `（调用 ${chk.tool}，${chk.latencyMs} 毫秒）` : ''}：${chk.result}` : `连接失败：${chk.error}`}
+                          </small>
+                        </div>
+                      )}
+                    </td>
+                    <td className="actions">
+                      {c.loaded && <button className="link" onClick={() => test(c.name)}>测试</button>}
+                      <button className="link" onClick={() => toggle(c)}>{c.disabled ? '启用' : '停用'}</button>
+                      {c.source === 'ui' && (
+                        <>
+                          <button className="link" onClick={() => { setEditing(c.name); setSpec(c.spec ?? '') }}>编辑</button>
+                          <button className="link danger" onClick={() => remove(c)}>删除</button>
+                        </>
+                      )}
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
       </section>
 
       {err && <div className="error">{err}</div>}
@@ -464,28 +466,30 @@ export function ConnectorsPanel() {
           连接器定义里用 <code>{'${变量名}'}</code> 引用。加密保存的变量（令牌、密码）只显示尾号。
           界面添加的连接器只能用这里的变量；connectors.yaml 里的连接器还能用服务器环境变量，同名时这里优先。
         </p>
-        <table>
-          <thead>
-            <tr><th>名称</th><th>值</th><th>修改</th><th></th></tr>
-          </thead>
-          <tbody>
-            {data.vars.length === 0 && (
-              <tr><td colSpan={4} className="muted">还没有变量</td></tr>
-            )}
-            {data.vars.map((x) => (
-              <tr key={x.name}>
-                <td><code>{x.name}</code></td>
-                <td>{x.secret ? <><span className="chip mid">加密</span><small>{x.hint}</small></> : <small>{x.value}</small>}</td>
-                <td><small>{x.updatedBy} {fmtTime(x.updatedAt)}</small></td>
-                <td className="actions">
-                  <button className="link" onClick={() => setV({ name: x.name, value: x.secret ? '' : x.value ?? '', secret: x.secret })}>修改</button>
-                  <button className="link danger" onClick={() => removeVar(x.name)}>删除</button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <div className="row">
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr><th>名称</th><th>值</th><th>修改</th><th></th></tr>
+            </thead>
+            <tbody>
+              {data.vars.length === 0 && (
+                <tr><td colSpan={4} className="muted">还没有变量</td></tr>
+              )}
+              {data.vars.map((x) => (
+                <tr key={x.name}>
+                  <td className="nowrap"><code>{x.name}</code></td>
+                  <td>{x.secret ? <><span className="chip mid">加密</span><small>{x.hint}</small></> : <small>{x.value}</small>}</td>
+                  <td className="nowrap"><small>{x.updatedBy} {fmtTime(x.updatedAt)}</small></td>
+                  <td className="actions">
+                    <button className="link" onClick={() => setV({ name: x.name, value: x.secret ? '' : x.value ?? '', secret: x.secret })}>修改</button>
+                    <button className="link danger" onClick={() => removeVar(x.name)}>删除</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="row" style={{ marginTop: 12 }}>
           <input placeholder="变量名，例如 CRM_TOKEN" value={v.name} onChange={(e) => setV({ ...v, name: e.target.value.toUpperCase() })} />
           <input
             className="grow"

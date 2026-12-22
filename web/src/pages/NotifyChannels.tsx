@@ -90,40 +90,42 @@ export default function NotifyChannelsCard() {
       {!form && (list.length === 0 ? (
         <p className="muted">还没有通知渠道。审批只能进平台查看，容易漏掉，建议至少加一个值班群。</p>
       ) : (
-        <table>
-          <thead>
-            <tr><th>名称</th><th>推送</th><th>最近一次</th><th></th></tr>
-          </thead>
-          <tbody>
-            {list.map((c) => (
-              <tr key={c.id}>
-                <td>
-                  {c.name} {!c.enabled && <span className="chip">已停用</span>}
-                  <div><small className="muted">{NOTIFY_TYPES[c.type]?.name ?? c.type} · {c.urlHint}{c.hasSecret ? ' · 已加签' : ''}</small></div>
-                </td>
-                <td>
-                  {(c.events ?? []).map((e) => <span key={e} className="chip">{NOTIFY_EVENTS[e]?.replace(/（.*）/, '') ?? e}</span>)}
-                  {!c.events?.length && <small className="muted">只用于「发送通知」节点</small>}
-                  {!!c.workflows?.length && <div><small className="muted">仅：{c.workflows.map((w) => flows.find((f) => f.id === w)?.name ?? w).join('、')}</small></div>}
-                </td>
-                <td>
-                  {c.lastAt ? (
-                    <small className={c.lastError ? 'error' : 'muted'} title={c.lastError}>{fmtTime(c.lastAt)} {c.lastError ? `失败：${c.lastError.slice(0, 60)}` : '成功'}</small>
-                  ) : (
-                    <small className="muted">还没发过</small>
-                  )}
-                </td>
-                <td className="nowrap">
-                  <button className="link" disabled={!!busy} onClick={() => run('test' + c.id, () => api.post(`/api/notify/channels/${c.id}/test`), `测试消息已发到「${c.name}」，请到群里确认`)}>
-                    {busy === 'test' + c.id ? '发送中…' : '发测试消息'}
-                  </button>
-                  <button className="link" onClick={() => edit(c)}>修改</button>
-                  <button className="link danger" disabled={!!busy} onClick={() => confirm(`删除通知渠道「${c.name}」？用到它的「发送通知」节点会失败。`) && run('del', () => api.del(`/api/notify/channels/${c.id}`), '已删除')}>删除</button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr><th>名称</th><th>推送</th><th>最近一次</th><th></th></tr>
+            </thead>
+            <tbody>
+              {list.map((c) => (
+                <tr key={c.id}>
+                  <td>
+                    {c.name} {!c.enabled && <span className="chip">已停用</span>}
+                    <div><small className="muted">{NOTIFY_TYPES[c.type]?.name ?? c.type} · {c.urlHint}{c.hasSecret ? ' · 已加签' : ''}</small></div>
+                  </td>
+                  <td>
+                    {(c.events ?? []).map((e) => <span key={e} className="chip">{NOTIFY_EVENTS[e]?.replace(/（.*）/, '') ?? e}</span>)}
+                    {!c.events?.length && <small className="muted">只用于「发送通知」节点</small>}
+                    {!!c.workflows?.length && <div><small className="muted">仅：{c.workflows.map((w) => flows.find((f) => f.id === w)?.name ?? w).join('、')}</small></div>}
+                  </td>
+                  <td>
+                    {c.lastAt ? (
+                      <small className={c.lastError ? 'error' : 'muted'} title={c.lastError}>{fmtTime(c.lastAt)} {c.lastError ? `失败：${c.lastError.slice(0, 60)}` : '成功'}</small>
+                    ) : (
+                      <small className="muted">还没发过</small>
+                    )}
+                  </td>
+                  <td className="actions">
+                    <button className="link" disabled={!!busy} onClick={() => run('test' + c.id, () => api.post(`/api/notify/channels/${c.id}/test`), `测试消息已发到「${c.name}」，请到群里确认`)}>
+                      {busy === 'test' + c.id ? '发送中…' : '发测试消息'}
+                    </button>
+                    <button className="link" onClick={() => edit(c)}>修改</button>
+                    <button className="link danger" disabled={!!busy} onClick={() => confirm(`删除通知渠道「${c.name}」？用到它的「发送通知」节点会失败。`) && run('del', () => api.del(`/api/notify/channels/${c.id}`), '已删除')}>删除</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       ))}
 
       {form && t && (

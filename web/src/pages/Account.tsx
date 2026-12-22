@@ -59,19 +59,21 @@ export default function AccountPage() {
         </section>
         <section className="card">
           <h3>我的工作空间</h3>
-          <table>
-            <thead>
-              <tr><th>空间</th><th>角色</th></tr>
-            </thead>
-            <tbody>
-              {me.workspaces.map((w) => (
-                <tr key={w.id}>
-                  <td>{w.name}</td>
-                  <td>{roleName[w.role]}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr><th>空间</th><th>角色</th></tr>
+              </thead>
+              <tbody>
+                {me.workspaces.map((w) => (
+                  <tr key={w.id}>
+                    <td>{w.name}</td>
+                    <td className="nowrap">{roleName[w.role]}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </section>
       </div>
       <section className="card">
@@ -97,22 +99,24 @@ export default function AccountPage() {
         {keys.length === 0 ? (
           <Empty icon="key" title="还没有 API Key" desc="API Key 用于从其它系统调用智能体接口。" />
         ) : (
-          <table>
-            <thead>
-              <tr><th>用途</th><th>前缀</th><th>创建时间</th><th>最近使用</th><th></th></tr>
-            </thead>
-            <tbody>
-              {keys.map((k) => (
-                <tr key={k.id}>
-                  <td>{k.name}</td>
-                  <td><code>{k.prefix}…</code></td>
-                  <td><small>{fmtTime(k.createdAt)}</small></td>
-                  <td><small>{fmtTime(k.lastUsedAt)}</small></td>
-                  <td><button className="link danger" onClick={() => remove(k)}>删除</button></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr><th>用途</th><th>前缀</th><th>创建时间</th><th>最近使用</th><th></th></tr>
+              </thead>
+              <tbody>
+                {keys.map((k) => (
+                  <tr key={k.id}>
+                    <td>{k.name}</td>
+                    <td className="nowrap"><code>{k.prefix}…</code></td>
+                    <td className="nowrap"><small>{fmtTime(k.createdAt)}</small></td>
+                    <td className="nowrap"><small>{fmtTime(k.lastUsedAt)}</small></td>
+                    <td className="actions"><button className="link danger" onClick={() => remove(k)}>删除</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
     </div>

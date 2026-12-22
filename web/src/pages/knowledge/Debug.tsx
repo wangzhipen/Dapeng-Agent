@@ -163,7 +163,7 @@ export default function DebugPanel({ cfg }: { cfg: KBConfigView | null }) {
             <h4 style={{ margin: 0 }}>候选明细（{trace.candidates.length} 条）</h4>
             <label className="check small"><input type="checkbox" checked={onlyFinal} onChange={(e) => setOnlyFinal(e.target.checked)} />只看入选</label>
           </div>
-          <div style={{ overflowX: 'auto' }}>
+          <div className="table-wrap">
             <table>
               <thead>
                 <tr>

@@ -191,37 +191,39 @@ export default function KnowledgePage() {
             </div>
             {!canEdit && msg && <p className="error">{msg}</p>}
             {docQ.trim() && shownDocs.length === 0 && <p className="muted">没有标题或来源包含“{docQ.trim()}”的文档。</p>}
-            <table>
-              <thead>
-                <tr><th>标题</th><th>来源</th><th>分类</th><th>块数</th><th className="nowrap">导入时间</th><th></th></tr>
-              </thead>
-              <tbody>
-                {shownDocs.map((d) => (
-                  <tr key={d.id}>
-                    <td>
-                      {d.title}
-                      {d.access && (
-                        <span className="chip mid access-chip" title={d.access.users?.length ? `另外允许：${d.access.users.join('、')}` : undefined}>
-                          <Icon name="lock" size={11} /> {accessLabel(d.access)}
-                        </span>
-                      )}
-                    </td>
-                    <td><small>{d.source}</small></td>
-                    <td>
-                      {(d.topics ?? []).map((t) => <span key={t} className="chip topic-chip">{t}</span>)}
-                      {!d.topics?.length && <span className="muted small">-</span>}
-                    </td>
-                    <td><button className="link" onClick={() => showChunks(d)}>{d.chunks}</button></td>
-                    <td className="nowrap"><small>{fmtTime(d.createdAt)}</small></td>
-                    <td className="nowrap">
-                      {isAdmin && <button className="link" onClick={() => setEditTopics(d)}>分类</button>}
-                      {isAdmin && <button className="link" onClick={() => setEditAccess(d)}>可见范围</button>}
-                      {canEdit && <button className="link danger" onClick={() => remove(d)}>删除</button>}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>标题</th><th>来源</th><th>分类</th><th>块数</th><th className="nowrap">导入时间</th><th></th></tr>
+                </thead>
+                <tbody>
+                  {shownDocs.map((d) => (
+                    <tr key={d.id}>
+                      <td>
+                        {d.title}
+                        {d.access && (
+                          <span className="chip mid access-chip" title={d.access.users?.length ? `另外允许：${d.access.users.join('、')}` : undefined}>
+                            <Icon name="lock" size={11} /> {accessLabel(d.access)}
+                          </span>
+                        )}
+                      </td>
+                      <td className="source-cell"><small title={d.source}>{d.source}</small></td>
+                      <td>
+                        {(d.topics ?? []).map((t) => <span key={t} className="chip topic-chip">{t}</span>)}
+                        {!d.topics?.length && <span className="muted small">-</span>}
+                      </td>
+                      <td className="nowrap"><button className="link" onClick={() => showChunks(d)}>{d.chunks}</button></td>
+                      <td className="nowrap"><small>{fmtTime(d.createdAt)}</small></td>
+                      <td className="actions">
+                        {isAdmin && <button className="link" onClick={() => setEditTopics(d)}>分类</button>}
+                        {isAdmin && <button className="link" onClick={() => setEditAccess(d)}>可见范围</button>}
+                        {canEdit && <button className="link danger" onClick={() => remove(d)}>删除</button>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </section>
         </div>
       )}

@@ -106,38 +106,42 @@ export function OpsPanel() {
         )}
         {st.offsiteError && <p className="error">读取对象存储里的备份失败：{st.offsiteError}</p>}
         {st.backups && st.backups.length > 0 && (
-          <table>
-            <thead>
-              <tr><th>文件</th><th>大小</th><th>时间</th></tr>
-            </thead>
-            <tbody>
-              {st.backups.map((b) => (
-                <tr key={b.name}>
-                  <td><code>{b.name}</code></td>
-                  <td>{fmtBytes(b.bytes)}</td>
-                  <td><small>{fmtTime(b.createdAt)}</small></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-        {st.offsite && st.offsite.length > 0 && (
-          <>
-            <h4>对象存储里的备份（{st.offsite.length}）</h4>
+          <div className="table-wrap">
             <table>
               <thead>
                 <tr><th>文件</th><th>大小</th><th>时间</th></tr>
               </thead>
               <tbody>
-                {st.offsite.map((b) => (
+                {st.backups.map((b) => (
                   <tr key={b.name}>
                     <td><code>{b.name}</code></td>
-                    <td>{fmtBytes(b.bytes)}</td>
-                    <td><small>{fmtTime(b.createdAt)}</small></td>
+                    <td className="nowrap">{fmtBytes(b.bytes)}</td>
+                    <td className="nowrap"><small>{fmtTime(b.createdAt)}</small></td>
                   </tr>
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+        {st.offsite && st.offsite.length > 0 && (
+          <>
+            <h4>对象存储里的备份（{st.offsite.length}）</h4>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>文件</th><th>大小</th><th>时间</th></tr>
+                </thead>
+                <tbody>
+                  {st.offsite.map((b) => (
+                    <tr key={b.name}>
+                      <td><code>{b.name}</code></td>
+                      <td className="nowrap">{fmtBytes(b.bytes)}</td>
+                      <td className="nowrap"><small>{fmtTime(b.createdAt)}</small></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </>
         )}
       </section>
@@ -177,21 +181,23 @@ export function OpsPanel() {
         <section className="card">
           <h3>数据库迁移</h3>
           <p className="muted">启动时自动执行，多个实例同时启动时只有一个在执行。也可以在发布前单独执行 <code>dapeng-agent migrate</code>。</p>
-          <table>
-            <thead>
-              <tr><th>组件</th><th>版本</th><th>说明</th><th>执行时间</th></tr>
-            </thead>
-            <tbody>
-              {(st.migrations ?? []).map((m) => (
-                <tr key={`${m.component}-${m.version}`}>
-                  <td>{m.component}</td>
-                  <td>{m.version}</td>
-                  <td>{m.name}</td>
-                  <td><small>{fmtTime(m.appliedAt)}</small></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr><th>组件</th><th>版本</th><th>说明</th><th>执行时间</th></tr>
+              </thead>
+              <tbody>
+                {(st.migrations ?? []).map((m) => (
+                  <tr key={`${m.component}-${m.version}`}>
+                    <td className="nowrap">{m.component}</td>
+                    <td className="nowrap">{m.version}</td>
+                    <td>{m.name}</td>
+                    <td className="nowrap"><small>{fmtTime(m.appliedAt)}</small></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </section>
       )}
     </>

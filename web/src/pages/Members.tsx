@@ -79,46 +79,48 @@ export default function MembersPage() {
         ) : members.length === 0 ? (
           <Empty icon="users" title="还没有成员" desc="添加同事的登录邮箱，把他们加入这个空间。" />
         ) : (
-          <table>
-            <thead>
-              <tr><th>姓名</th><th>邮箱</th><th>角色</th><th>加入时间</th>{isAdmin && <th>最近登录</th>}{isAdmin && <th></th>}</tr>
-            </thead>
-            <tbody>
-              {members.map((m) => (
-                <tr key={m.id}>
-                  <td>
-                    {m.name}
-                    {m.id === me.user.id && <span className="chip">我</span>}
-                    {m.disabled && <span className="chip bad">已停用</span>}
-                  </td>
-                  <td><small>{m.email}</small></td>
-                  <td>
-                    {isAdmin ? (
-                      <select value={m.role} onChange={(e) => run(() => api.patch(`/api/members/${m.id}`, { role: e.target.value }), `已把 ${m.email} 改为${roleName[e.target.value as Role]}`)}>
-                        <option value="viewer">只读</option>
-                        <option value="member">成员</option>
-                        <option value="admin">管理员</option>
-                      </select>
-                    ) : (
-                      roleName[m.role]
-                    )}
-                  </td>
-                  <td><small>{fmtTime(m.addedAt)}</small></td>
-                  {isAdmin && <td><small>{fmtTime(m.lastLoginAt)}</small></td>}
-                  {isAdmin && (
-                    <td>
-                      <button
-                        className="link danger"
-                        onClick={() => confirm(`把 ${m.email} 移出「${workspace.name}」？`) && run(() => api.del(`/api/members/${m.id}`), `已移出 ${m.email}`)}
-                      >
-                        移出
-                      </button>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr><th>姓名</th><th>邮箱</th><th>角色</th><th>加入时间</th>{isAdmin && <th>最近登录</th>}{isAdmin && <th></th>}</tr>
+              </thead>
+              <tbody>
+                {members.map((m) => (
+                  <tr key={m.id}>
+                    <td className="nowrap">
+                      {m.name}
+                      {m.id === me.user.id && <span className="chip">我</span>}
+                      {m.disabled && <span className="chip bad">已停用</span>}
                     </td>
-                  )}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                    <td><small>{m.email}</small></td>
+                    <td className="nowrap">
+                      {isAdmin ? (
+                        <select value={m.role} onChange={(e) => run(() => api.patch(`/api/members/${m.id}`, { role: e.target.value }), `已把 ${m.email} 改为${roleName[e.target.value as Role]}`)}>
+                          <option value="viewer">只读</option>
+                          <option value="member">成员</option>
+                          <option value="admin">管理员</option>
+                        </select>
+                      ) : (
+                        roleName[m.role]
+                      )}
+                    </td>
+                    <td className="nowrap"><small>{fmtTime(m.addedAt)}</small></td>
+                    {isAdmin && <td className="nowrap"><small>{fmtTime(m.lastLoginAt)}</small></td>}
+                    {isAdmin && (
+                      <td className="actions">
+                        <button
+                          className="link danger"
+                          onClick={() => confirm(`把 ${m.email} 移出「${workspace.name}」？`) && run(() => api.del(`/api/members/${m.id}`), `已移出 ${m.email}`)}
+                        >
+                          移出
+                        </button>
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
       {isAdmin && <NotifyChannelsCard />}

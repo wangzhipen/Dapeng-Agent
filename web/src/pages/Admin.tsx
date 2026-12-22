@@ -132,39 +132,41 @@ function Users() {
         {users === null ? (
           <Loading />
         ) : (
-          <table>
-            <thead>
-              <tr><th>姓名</th><th>邮箱</th><th>所在空间</th><th>最近登录</th><th>状态</th><th></th></tr>
-            </thead>
-            <tbody>
-              {users.map((u) => (
-                <tr key={u.id}>
-                  <td>
-                    {u.name}
-                    {u.superAdmin && <span className="chip mid">平台管理员</span>}
-                  </td>
-                  <td><small>{u.email}</small></td>
-                  <td>
-                    <small>{u.superAdmin ? '全部空间' : u.workspaces?.length ? u.workspaces.map((w) => `${w.name}（${roleName[w.role]}）`).join('、') : <span className="muted">未加入</span>}</small>
-                  </td>
-                  <td><small>{fmtTime(u.lastLoginAt)}</small></td>
-                  <td>
-                    {u.disabled ? <span className="chip bad">已停用</span> : u.mustChangePassword ? <span className="chip">待改初始密码</span> : <span className="chip ok">正常</span>}
-                  </td>
-                  <td className="actions">
-                    {u.id !== me.user.id && (
-                      <>
-                        <button className="link" onClick={() => patch(u, { disabled: !u.disabled }, `${u.disabled ? '已启用' : '已停用'} ${u.email}`)}>{u.disabled ? '启用' : '停用'}</button>
-                        <button className="link" onClick={() => patch(u, { superAdmin: !u.superAdmin }, `已更新 ${u.email}`)}>{u.superAdmin ? '取消平台管理员' : '设为平台管理员'}</button>
-                        <button className="link" onClick={() => resetPassword(u)}>重置密码</button>
-                        <button className="link danger" onClick={() => remove(u)}>删除</button>
-                      </>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr><th>姓名</th><th>邮箱</th><th>所在空间</th><th>最近登录</th><th>状态</th><th></th></tr>
+              </thead>
+              <tbody>
+                {users.map((u) => (
+                  <tr key={u.id}>
+                    <td className="nowrap">
+                      {u.name}
+                      {u.superAdmin && <span className="chip mid">平台管理员</span>}
+                    </td>
+                    <td><small>{u.email}</small></td>
+                    <td>
+                      <small>{u.superAdmin ? '全部空间' : u.workspaces?.length ? u.workspaces.map((w) => `${w.name}（${roleName[w.role]}）`).join('、') : <span className="muted">未加入</span>}</small>
+                    </td>
+                    <td className="nowrap"><small>{fmtTime(u.lastLoginAt)}</small></td>
+                    <td className="nowrap">
+                      {u.disabled ? <span className="chip bad">已停用</span> : u.mustChangePassword ? <span className="chip">待改初始密码</span> : <span className="chip ok">正常</span>}
+                    </td>
+                    <td className="actions">
+                      {u.id !== me.user.id && (
+                        <>
+                          <button className="link" onClick={() => patch(u, { disabled: !u.disabled }, `${u.disabled ? '已启用' : '已停用'} ${u.email}`)}>{u.disabled ? '启用' : '停用'}</button>
+                          <button className="link" onClick={() => patch(u, { superAdmin: !u.superAdmin }, `已更新 ${u.email}`)}>{u.superAdmin ? '取消平台管理员' : '设为平台管理员'}</button>
+                          <button className="link" onClick={() => resetPassword(u)}>重置密码</button>
+                          <button className="link danger" onClick={() => remove(u)}>删除</button>
+                        </>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
     </>
@@ -228,25 +230,27 @@ function Workspaces() {
         {list === null ? (
           <Loading />
         ) : (
-          <table>
-            <thead>
-              <tr><th>名称</th><th>说明</th><th>成员数</th><th>创建时间</th><th></th></tr>
-            </thead>
-            <tbody>
-              {list.map((w) => (
-                <tr key={w.id}>
-                  <td>{w.name}</td>
-                  <td><small>{w.description}</small></td>
-                  <td>{w.members}</td>
-                  <td><small>{fmtTime(w.createdAt)}</small></td>
-                  <td className="actions">
-                    <button className="link" onClick={() => rename(w)}>改名</button>
-                    {w.id !== 'default' && <button className="link danger" onClick={() => remove(w)}>删除</button>}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr><th>名称</th><th>说明</th><th>成员数</th><th>创建时间</th><th></th></tr>
+              </thead>
+              <tbody>
+                {list.map((w) => (
+                  <tr key={w.id}>
+                    <td className="nowrap">{w.name}</td>
+                    <td><small>{w.description}</small></td>
+                    <td className="nowrap">{w.members}</td>
+                    <td className="nowrap"><small>{fmtTime(w.createdAt)}</small></td>
+                    <td className="actions">
+                      <button className="link" onClick={() => rename(w)}>改名</button>
+                      {w.id !== 'default' && <button className="link danger" onClick={() => remove(w)}>删除</button>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
     </>
