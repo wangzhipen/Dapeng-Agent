@@ -128,7 +128,24 @@ function Shell({ me, reload }: { me: Me; reload: () => void }) {
   const [page, setPage] = useState(currentPage())
   const [info, setInfo] = useState<Info | null>(null)
   const [drawer, setDrawer] = useState(false)
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem('dapeng-sidebar-collapsed') === '1'
+    } catch {
+      return false
+    }
+  })
   const [theme, setTheme] = useTheme()
+  const toggleSidebar = () =>
+    setCollapsed((v) => {
+      const next = !v
+      try {
+        localStorage.setItem('dapeng-sidebar-collapsed', next ? '1' : '0')
+      } catch {
+        // ignore
+      }
+      return next
+    })
 
   // 当前空间：上次选的空间还在就用它，否则用服务端给的默认空间
   const workspace = useMemo(() => {
@@ -185,7 +202,7 @@ function Shell({ me, reload }: { me: Me; reload: () => void }) {
 
   return (
     <SessionContext.Provider value={session}>
-      <div className={`layout ${drawer ? 'drawer-open' : ''}`}>
+      <div className={`layout ${drawer ? 'drawer-open' : ''} ${collapsed ? 'sidebar-collapsed' : ''}`}>
         <header className="topbar">
           <button className="ghost" aria-label="打开导航" onClick={() => setDrawer(true)}>
             <Icon name="menu" size={20} />
@@ -202,14 +219,17 @@ function Shell({ me, reload }: { me: Me; reload: () => void }) {
         <aside className="sidebar">
           <div className="brand">
             <div className="logo">鹏</div>
-            <div className="grow">
+            <div className="grow brand-text">
               <div className="brand-name">Dapeng Agent</div>
               <div className="brand-sub">企业智能体平台</div>
             </div>
+            <button className="ghost sidebar-collapse" onClick={toggleSidebar} title={collapsed ? '展开侧栏' : '收起侧栏'} aria-label={collapsed ? '展开侧栏' : '收起侧栏'}>
+              <Icon name="panelLeft" size={16} />
+            </button>
           </div>
-          <label className="ws-switch">
-            <small>工作空间</small>
+          <label className="ws-switch" title="切换工作空间">
             <select
+              aria-label="工作空间"
               value={session.workspace.id}
               onChange={(e) => {
                 setWorkspace(e.target.value)
@@ -228,8 +248,8 @@ function Shell({ me, reload }: { me: Me; reload: () => void }) {
               <div key={g.name}>
                 <div className="nav-label">{g.name}</div>
                 {g.pages.map((p) => (
-                  <a key={p.id} href={`#/${p.id}`} className={active === p.id ? 'active' : ''} title={p.desc} onClick={() => setDrawer(false)}>
-                    <Icon name={p.icon} size={17} />
+                  <a key={p.id} href={`#/${p.id}`} className={active === p.id ? 'active' : ''} title={`${p.name} · ${p.desc}`} onClick={() => setDrawer(false)}>
+                    <Icon name={p.icon} size={16} />
                     <span>{p.name}</span>
                     <small>{p.desc}</small>
                   </a>
@@ -241,21 +261,18 @@ function Shell({ me, reload }: { me: Me; reload: () => void }) {
             <div className="sidebar-info">
               <div className="sidebar-model" title={info.model}>
                 <span className="dot" />
-                模型：<b>{info.model.replace(/^openai:/, '')}</b>
+                <b>{info.model.replace(/^openai:/, '')}</b>
               </div>
-              {info.mock && <div className="badge warn">演示模式（未配置模型）{me.user.superAdmin ? '：到 平台管理 → 模型 里配置' : '，请联系平台管理员配置'}</div>}
-              <div>
-                知识库：{String(info.kb.documents ?? 0)} 篇 / {String(info.kb.chunks ?? 0)} 块
+              <div className="sidebar-meta">
+                知识库 {String(info.kb.documents ?? 0)} 篇 · {info.storage === 'postgres' ? 'PG' : '文件'} · {String(info.kb.embedder)}
               </div>
-              <div>
-                存储：{info.storage === 'postgres' ? 'PostgreSQL' : '本地文件'} · {String(info.kb.embedder)}
-              </div>
+              {info.mock && <div className="sidebar-warn">演示模式：{me.user.superAdmin ? '请至平台管理配置模型' : '请联系管理员配置模型'}</div>}
               {info.embedFallback ? (
-                <div className="badge warn" title="保存的向量模型调用失败，已临时改用本地哈希向量。到 平台管理 → 模型 查看原因。">向量模型不可用，已临时改用哈希向量</div>
+                <div className="sidebar-warn" title="保存的向量模型调用失败，已临时改用本地哈希向量。到 平台管理 → 模型 查看原因。">向量模型不可用，已切哈希向量</div>
               ) : info.reindexing ? (
-                <div className="badge warn">正在重建知识库索引，检索结果可能不全</div>
+                <div className="sidebar-warn">正在重建知识库索引…</div>
               ) : info.kb.embedder === 'local-hash' && !info.mock ? (
-                <div className="badge warn" title="local-hash 是演示用的哈希向量，检索效果差。到 平台管理 → 模型 配置向量模型，保存后自动重建索引。">向量模型未配置，检索效果受限</div>
+                <div className="sidebar-warn" title="local-hash 是演示用的哈希向量，到 平台管理 → 模型 配置向量模型后自动重建索引。">未配置向量模型，检索受限</div>
               ) : null}
             </div>
           )}

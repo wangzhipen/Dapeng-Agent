@@ -83,6 +83,8 @@ export default function ChatPage() {
   const [saveTick, setSaveTick] = useState(0)
   const [listTick, setListTick] = useState(0)
   const [saveErr, setSaveErr] = useState('')
+  const [showHistory, setShowHistory] = useState(true)
+  const [showTools, setShowTools] = useState(false)
 
   useEffect(() => {
     if (!saveTick || !convId) return
@@ -278,34 +280,54 @@ export default function ChatPage() {
     setSaveTick((t) => t + 1)
   }
 
+  const availTools = tools.filter((t) => profile?.tools.includes(t.name))
+
   return (
-    <div className="chat-page">
-      <ConversationList current={convId} refresh={listTick} onOpen={openConv} onNew={newChat} onDeleted={(id) => id === convId && newChat()} />
+    <div className={`chat-page ${showHistory ? '' : 'history-hidden'}`}>
+      {showHistory && (
+        <ConversationList current={convId} refresh={listTick} onOpen={openConv} onNew={newChat} onDeleted={(id) => id === convId && newChat()} />
+      )}
       <div className="chat-main">
-        <header className="page-head">
+        <header className="page-head chat-head">
           <div className="page-title">
-            <span className="page-icon"><Icon name="chat" size={18} /></span>
-            <div>
+            <button
+              className="ghost icon-btn chat-hist-btn"
+              onClick={() => setShowHistory((v) => !v)}
+              title={showHistory ? '收起历史对话' : '展开历史对话'}
+              aria-label={showHistory ? '收起历史对话' : '展开历史对话'}
+            >
+              <Icon name="history" size={16} />
+            </button>
+            <div className="chat-title-text">
               <h2>智能体对话</h2>
-              <p className="muted">{profile?.description}</p>
+              {profile?.description && <p className="muted small chat-desc" title={profile.description}>{profile.description}</p>}
             </div>
           </div>
-          <div className="row">
-            <select value={agent} disabled={busy} onChange={(e) => { setAgent(e.target.value); newChat(); setVersion('') }}>
+          <div className="row chat-controls">
+            <select value={agent} disabled={busy} onChange={(e) => { setAgent(e.target.value); newChat(); setVersion('') }} aria-label="选择智能体">
               {agents.map((a) => (
                 <option key={a.id} value={a.id}>{a.name}</option>
               ))}
             </select>
-            <select value={version} onChange={(e) => setVersion(e.target.value)} title="提示词版本">
+            <select value={version} onChange={(e) => setVersion(e.target.value)} title="提示词版本" aria-label="提示词版本">
               <option value="">提示词：生效版本（{tpl?.active}）</option>
               {tpl?.versions.map((v) => (
                 <option key={v.version} value={v.version}>{v.version} · {v.note}</option>
               ))}
             </select>
+            <button
+              className={showTools ? 'primary' : ''}
+              onClick={() => setShowTools((v) => !v)}
+              aria-expanded={showTools}
+              title="查看当前智能体可用工具"
+            >
+              <Icon name="tool" size={14} /> 工具 ({availTools.length})
+            </button>
           </div>
         </header>
 
         <div className="messages">
+          <div className="chat-stream">
           {msgs.length === 0 && profile && (
             <div className="empty">
               <span className="hero-icon"><Icon name="sparkle" size={26} /></span>
@@ -469,42 +491,49 @@ export default function ChatPage() {
               )}
             </div>
           ))}
-          <div ref={endRef} />
+            <div ref={endRef} />
+          </div>
         </div>
 
-        {saveErr && <p className="error small">{saveErr}</p>}
-        <div className="composer">
-          <textarea
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault()
-                send()
-              }
-            }}
-            placeholder={window.matchMedia?.('(pointer: coarse)').matches ? '输入问题' : '输入问题，Enter 发送，Shift+Enter 换行'}
-            rows={2}
-          />
-          {busy ? (
-            <button className="stop" onClick={stop} title="停止生成">
-              <Icon name="close" />
-              停止
-            </button>
-          ) : (
-            <button className="primary" onClick={() => send()} disabled={!input.trim()}>
-              <Icon name="send" />
-              发送
-            </button>
-          )}
+        <div className="composer-wrap">
+          {saveErr && <p className="error small">{saveErr}</p>}
+          <div className="composer">
+            <textarea
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  send()
+                }
+              }}
+              placeholder={window.matchMedia?.('(pointer: coarse)').matches ? '输入问题' : '输入问题，Enter 发送，Shift+Enter 换行'}
+              rows={2}
+            />
+            {busy ? (
+              <button className="stop" onClick={stop} title="停止生成">
+                <Icon name="close" />
+                停止
+              </button>
+            ) : (
+              <button className="primary" onClick={() => send()} disabled={!input.trim()}>
+                <Icon name="send" />
+                发送
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
-      <aside className="chat-side">
-        <h4>可用工具</h4>
-        {tools
-          .filter((t) => profile?.tools.includes(t.name))
-          .map((t) => (
+      {showTools && (
+        <aside className="chat-side">
+          <div className="row between" style={{ marginBottom: 8 }}>
+            <h4 style={{ margin: 0 }}>可用工具（{availTools.length}）</h4>
+            <button className="ghost icon-btn" onClick={() => setShowTools(false)} aria-label="关闭工具栏">
+              <Icon name="close" size={15} />
+            </button>
+          </div>
+          {availTools.map((t) => (
             <div key={t.name} className="tool-item">
               <div>
                 <code>{t.name}</code> <span className={`risk ${t.risk}`}>{RISK[t.risk]}</span>
@@ -512,8 +541,9 @@ export default function ChatPage() {
               <small className="muted">{t.description}</small>
             </div>
           ))}
-        <p className="muted small">写操作和高危操作执行前会弹出确认卡片，确认后才会真正执行。</p>
-      </aside>
+          <p className="muted small" style={{ marginTop: 10 }}>写操作和高危操作执行前会弹出确认卡片，确认后才会真正执行。</p>
+        </aside>
+      )}
     </div>
   )
 }

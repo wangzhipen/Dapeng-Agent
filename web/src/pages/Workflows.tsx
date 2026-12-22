@@ -79,12 +79,12 @@ export default function WorkflowsPage() {
 
   return (
     <div className="page wf-page">
-      <header className="page-head">
+      <header className="page-head wf-head">
         <div className="page-title">
           <span className="page-icon"><Icon name="flow" size={18} /></span>
           <div>
             <h2>工作流编排</h2>
-            <p className="muted">拖拽节点搭建业务流程：大模型、知识检索、工具、HTTP、代码、条件、循环、人工审批和消息通知；可以试运行、单步调试，手动、定时或 Webhook 触发，审批和结果可以推送到群里。</p>
+            <p className="muted small">拖拽节点编排业务流程，支持工具事件联动、定时与 Webhook 触发，内置审批与通知。</p>
           </div>
         </div>
         {canEdit && (
@@ -112,7 +112,8 @@ export default function WorkflowsPage() {
                   <button key={d.id} className={`list-item ${d.id === sel ? 'active' : ''}`} onClick={() => pick(d.id)}>
                     <b>{d.name || d.id}</b>
                     <small className="muted">
-                      {d.steps.length} 个节点
+                      {d.steps.length} 步
+                      {d.onTool ? ` · 联动 ${d.onTool}` : ''}
                       {d.schedule ? ` · ${describeSchedule(d.schedule)}` : ''}
                       {d.webhook ? ' · Webhook' : ''}
                     </small>
@@ -506,6 +507,18 @@ function Editor({
           ) : null}
           {dirty && <span className="chip mid">未保存</span>}
         </div>
+        <div className="seg wf-tabs" role="tablist">
+          {([
+            ['design', '编排'],
+            ['runs', '运行记录'],
+            ['versions', '版本'],
+            ['triggers', '触发方式'],
+          ] as [Tab, string][]).map(([k, l]) => (
+            <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>
+              {l}
+            </button>
+          ))}
+        </div>
         <div className="row wf-actions">
           {viewing !== null && <button onClick={() => { setDraftRaw(normalize(saved)); setViewing(null) }}>回到当前版本</button>}
           {canEdit && viewing === null && (
@@ -543,19 +556,6 @@ function Editor({
             </div>
           </details>
         </div>
-      </div>
-
-      <div className="seg wf-tabs" role="tablist">
-        {([
-          ['design', '编排'],
-          ['runs', '运行记录'],
-          ['versions', '版本'],
-          ['triggers', '触发方式'],
-        ] as [Tab, string][]).map(([k, l]) => (
-          <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>
-            {l}
-          </button>
-        ))}
       </div>
 
       {problem && tab === 'design' && (
